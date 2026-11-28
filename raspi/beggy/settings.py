@@ -83,14 +83,21 @@ class Runtime:
     posture_enabled: bool = True
     posture_bad_after_s: float = 10.0
     posture_status_every_s: float = 5.0
-    head_auto_home_s: float = 30.0       # after centering, go back home (posture position) after this long
+    posture_alert_enabled: bool = True   # Beggy says what to fix when posture turns bad
+    posture_alert_repeat_s: float = 300.0  # ...and again this often while it stays bad
+    calendar_alert_enabled: bool = True  # Beggy says when an event is about to start
+    calendar_alert_min: float = 30.0     # ...this many minutes before
+    head_auto_home_s: float = 30.0       # unused since 2026-11-29 (the head stays facing the user after centering)
+    head_follow: bool = True             # pan the head to keep the user in the middle (tilt stays at the calibrated angle)
     voice_enabled: bool = True
     wakeword: str = "models/hey_beggy.joblib"   # our "hey Beggy" model (v5); fallback: "hey_jarvis" with 0.4
     wake_threshold: float = 0.98                # hey_beggy: 0.98 (lower = more false wakes); restart to change wakeword
     tts_voice: str = "th-TH-PremwadeeNeural"
     battery_every_s: float = 30.0
     battery_low_pct: float = 20          # iPhone-style: warn once at 20 %...
-    battery_very_low_pct: float = 10     # ...and once more at 10 % (no automatic shutdown)
+    battery_very_low_pct: float = 10     # ...and once more at 10 %
+    battery_shutdown_cell_v: float = 3.30  # weakest cell at/below this (3 readings in a row, unplugged): say so and
+                                         # shut the Pi down cleanly before the pack cuts power. 0 = never
 
 
 class Settings:

@@ -129,6 +129,34 @@ class Speaker:
             last = f.exception()
         raise last or RuntimeError("gTTS gave no audio")
 
+    DING_S = 0.18
+
+    def ding(self) -> None:
+        """Short soft chime when the wake word is heard ("I'm listening"); returns at once."""
+        if self.audio_out == "none":
+            return
+        # follows AUDIO_GAIN_DB: 0.5 of full scale at the home setting (+8 dB), quieter when the voice is turned down
+        amp = round(min(0.5, 0.5 * 10 ** ((self.gain_db - 8) / 20)), 3)
+        path = Path(self.out_dir) / f"ding_{amp}.wav"
+        try:
+            if not path.exists():
+                import numpy as np
+                rate = 22050
+                t = np.arange(int(rate * self.DING_S)) / rate
+                f = np.where(t < self.DING_S / 2, 880.0, 1320.0)                 # two short notes, rising
+                env = np.minimum(1, t / 0.01) * np.exp(-((t % (self.DING_S / 2)) * 18))
+                pcm = (amp * 32767 * env * np.sin(2 * np.pi * f * t)).astype("<i2")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with wave.open(str(path), "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(rate)
+                    w.writeframes(pcm.tobytes())
+            cmd = ["aplay", "-q"] + ([] if self.audio_out == "default" else ["-D", self.audio_out]) + [str(path)]
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as e:  # noqa: BLE001 - a missing chime must never break listening
+            log.warning("ding failed: %s", str(e)[:100])
+
     def prepare(self, text: str, voice: str) -> None:
         """Synthesize a fixed phrase into the cache ahead of time (no playback)."""
         if (text, voice) not in self._cache:

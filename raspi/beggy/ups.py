@@ -45,3 +45,31 @@ class Ups:
 
     def read(self) -> dict:
         return parse(self._rd(0x02, 1)[0], self._rd(0x10, 6), self._rd(0x20, 12), self._rd(0x30, 8))
+
+
+# Resting Li-ion (18650/21700) cell voltage -> charge %, typical curve. Under load the voltage sags, so this
+# reads low while discharging: that is on purpose (the warning should come early, not late).
+CELL_CURVE = [(3.27, 0), (3.61, 5), (3.69, 10), (3.71, 15), (3.73, 20), (3.75, 25), (3.77, 30), (3.79, 35),
+              (3.80, 40), (3.82, 45), (3.84, 50), (3.85, 55), (3.87, 60), (3.91, 65), (3.95, 70), (3.98, 75),
+              (4.02, 80), (4.08, 85), (4.11, 90), (4.15, 95), (4.20, 100)]
+
+
+def cell_percent(v: float) -> int:
+    """Charge % of one cell from its voltage (linear between the points of CELL_CURVE)."""
+    if v <= CELL_CURVE[0][0]:
+        return 0
+    for (v0, p0), (v1, p1) in zip(CELL_CURVE, CELL_CURVE[1:]):
+        if v <= v1:
+            return round(p0 + (p1 - p0) * (v - v0) / (v1 - v0))
+    return 100
+
+
+def effective(r: dict) -> dict:
+    """The HAT's percent is a pack-wide fuel-gauge estimate, but the pack shuts off when its WEAKEST cell is
+    empty (2026-11-28: gauge said 58 %, cell 1 was ~0.2 V below the others, the Pi lost power). While
+    discharging, percent = min(gauge, weakest cell's %). While charging the cell voltages read high, so the
+    gauge is kept. Adds gauge_percent / cell_percent so the dashboard can show both."""
+    out = {**r, "gauge_percent": r["percent"], "cell_percent": cell_percent(r["min_cell_v"])}
+    if r["current_ma"] < 0 and not r["plugged_in"]:
+        out["percent"] = min(r["percent"], out["cell_percent"])
+    return out

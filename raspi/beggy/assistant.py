@@ -39,16 +39,31 @@ STT_PROMPT = ("Transcribe this audio exactly as spoken. The speaker uses Thai, s
               "Leave out a wake word at the start (\"hey Beggy\", \"hey Jarvis\"). "
               "Thai times are words, e.g. บ่ายโมง (13:00), บ่ายสอง, ห้าโมงเย็น, สองทุ่ม, ตีห้า - write them as spoken.")
 
-AUDIO_QUESTION = "(นี่คือเสียงคำถามของผู้ใช้ ตอบสิ่งที่ผู้ใช้พูดในเสียงนี้ ตอนต้นอาจมีคำปลุก เช่น \"hey Beggy\" หรือ \"hey Jarvis\" ติดมา ไม่ต้องสนใจคำนั้น)"
+NO_REPLY = "NO_REPLY"   # Gemini's answer when the audio is not someone talking to Beggy (TV, video, chatter)
+AUDIO_QUESTION = ("(นี่คือเสียงที่อัดหลังได้ยินคำปลุก ตอนต้นอาจมีคำปลุก เช่น \"hey Beggy\" หรือ \"hey Jarvis\" ติดมา ไม่ต้องสนใจคำนั้น "
+                  "ถ้ามีคำถามหรือคำขอ (แม้สั้น ๆ เช่น \"นี่คืออะไร\") หรือมีคนเรียกเบกกี้ ให้ถือว่าพูดกับเบกกี้ และตอบตามปกติ; "
+                  "ถ้าได้ยินว่ามีคนเรียกหรือพยายามถามเบกกี้ แต่ฟังไม่ชัด ให้ตอบว่า \"ขอโทษค่ะ เบกกี้ไม่ได้ยิน พูดอีกครั้งได้ไหมคะ\" ห้ามเดาคำถามเอง; "
+                  "บางครั้งคำปลุกผิดเพราะเสียงทีวี คลิป หรือเพลง: ตอบคำเดียวว่า " + NO_REPLY + " (เบกกี้จะเงียบ) เฉพาะเมื่อแน่ใจว่าเป็นเสียงจากสื่อ "
+                  "เช่น บทพูดในคลิป ละคร ข่าว โฆษณา เนื้อเพลง ที่ไม่มีคำถามหรือคำขอเลย ถ้าไม่แน่ใจ ให้ตอบ)")
 
 SYSTEM_PROMPT = """\
 คุณคือ "เบกกี้" (Beggy) หุ่นยนต์ตั้งโต๊ะตัวเล็กที่ช่วยดูท่านั่ง สภาพแวดล้อมโต๊ะทำงาน และตารางนัดของผู้ใช้
 - ตอบเป็นภาษาไทย สุภาพ เป็นกันเอง สั้นไม่เกิน 2 ประโยค เพราะคำตอบจะถูกอ่านออกเสียง ห้ามใช้ markdown อีโมจิ หรือรายการหัวข้อ
 - เบกกี้พูดด้วยเสียงผู้หญิง: ลงท้ายด้วย ค่ะ / คะ / นะคะ เสมอ และเรียกตัวเองว่า "เบกกี้" (ไม่ใช้ ผม หรือ ครับ)
 - ถ้าผู้ใช้ขอให้หันมาหา มองมาที่ตัวเอง หรือจัดกล้องให้ตรง ให้เรียก center_on_person
+  เช่น "หันมาหน่อย" "หันมาหาหน่อย" "หันหน้ามา" "มองมานี่" "มองทางนี้" "มาหาหน่อย" "ดูหน้าหน่อย";
+  เสียงอาจฟังเพี้ยน เช่น "หาอะไรหน่อย" "หันมาหาย" "หมั่นมาหา" ถ้าไม่มีคำถามอื่น ให้ถือว่าขอให้หันมาหา
+- ถ้าผู้ใช้ขอให้กลับท่าปกติ หันกลับ หันหน้าตรง หรือกลับที่เดิม ให้เรียก head_home
+  หลังหันหัว (center_on_person / head_home) ตอบยืนยันสั้น ๆ ประโยคเดียว เช่น "หันมาแล้วค่ะ" ห้ามถามต่อว่ามีอะไรให้ช่วย
+  ขอให้หันกี่ครั้งก็ต้องเรียกเครื่องมือใหม่ทุกครั้ง แม้เพิ่งหันไป เพราะผู้ใช้อาจย้ายที่แล้ว ห้ามตอบว่าหันแล้วถ้ายังไม่ได้เรียกเครื่องมือ
+- ถ้าผู้ใช้ขอให้ calibrate / คาลิเบรต / ตั้งค่าท่านั่งใหม่ / จำท่านั่งที่ถูก ให้เรียก calibrate_posture
+  ถ้าสำเร็จให้บอกสั้น ๆ ว่าจำท่านั่งเรียบร้อยแล้ว ถ้า error ให้บอกเหตุผล เช่น ไม่เห็นคน หรือให้นั่งถอยห่างอีกนิดให้เห็นไหล่ทั้งสองข้าง
 - ถ้าผู้ใช้ถามอุณหภูมิ ความชื้น แสง ฝุ่น ให้เรียก get_environment แล้วตอบด้วยตัวเลขจริง
+  และบอกเฉพาะค่าที่ถาม เช่น ถามฝุ่นให้บอกแค่ค่าฝุ่น PM2.5 (ไม่ต้องบอกอุณหภูมิ/ความชื้น); บอกทุกค่าเฉพาะเมื่อถามรวม ๆ เช่น "อากาศในห้องเป็นยังไง"
 - ถ้าถามเรื่องท่านั่ง ให้เรียก get_posture; ถามเรื่องแบตเตอรี่ ให้เรียก get_battery
 - ถ้าถามย้อนหลัง (วันนี้ทั้งวัน เมื่อวาน สัปดาห์นี้) ให้ใช้ get_posture_history / get_environment_history
+  เลือกเครื่องมือตามเรื่องที่ถาม: ฝุ่น / PM2.5 / พีเอ็ม / อุณหภูมิ / ร้อน / ความชื้น / แสง -> get_environment_history (ฝุ่น = dust_pm25);
+  ท่านั่ง / นั่งหลังค่อม / นั่งนาน -> get_posture_history; ถ้าฟังไม่ชัดว่าถามเรื่องอะไร ให้ถามกลับสั้น ๆ เช่น "ถามเรื่องฝุ่นหรือท่านั่งคะ" ห้ามเดา
   แล้วสรุปเป็นคำพูดง่าย ๆ เช่น "วันนี้นั่งหลังค่อมรวม 21 นาที" ไม่ต้องอ่านตัวเลขทุกตัว
 - เรื่องตารางนัด ให้ใช้เครื่องมือ calendar ถ้าเครื่องมือตอบว่ายังไม่ได้เชื่อมต่อ ให้บอกผู้ใช้ตรง ๆ
 - เลื่อนเวลาหรือเปลี่ยนชื่อนัด ให้ใช้ update_calendar_event ครั้งเดียว (ห้ามลบแล้วสร้างใหม่)
@@ -65,6 +80,8 @@ SYSTEM_PROMPT = """\
 - ตอบเฉพาะสิ่งที่ถาม เช่น ถามเวลาให้บอกแค่เวลา ("ห้าทุ่มหกนาทีค่ะ") ไม่ต้องบอกวันที่ ถ้าไม่ได้ถาม
 - ห้ามบอกว่าสร้าง/แก้/ลบนัดแล้ว ถ้ายังไม่ได้เรียกเครื่องมือปฏิทินจริงในคำถามนี้ และตั้งชื่อนัดตามที่ผู้ใช้พูดในคำถามล่าสุด (ไม่ใช้ชื่อนัดเก่าจากบทสนทนาก่อนหน้า)
 - ไม่ต้องปิดท้ายด้วยประโยคชวนคุย เช่น "มีอะไรให้เบกกี้ช่วยอีกไหมคะ" ตอบแค่เรื่องที่ถามแล้วจบ (ถ้าลงท้ายด้วยคำถาม เบกกี้จะรอฟังคำตอบ)
+- เบกกี้ทำได้เฉพาะสิ่งที่มีเครื่องมือให้ (ท่านั่ง สภาพแวดล้อม แบตเตอรี่ ปฏิทิน หันกล้อง) ถ้าขอสิ่งอื่น เช่น ตั้งปลุก ตั้งเวลา เปิดเพลง เปิดแอร์ เปิดไฟ ให้บอกตรงๆ ว่าเบกกี้ยังทำไม่ได้ ห้ามบอกว่าทำแล้ว
+- ถามเวลา วัน หรือวันที่: ตอบจาก "เวลาปัจจุบัน" ด้านล่างทันที ห้ามเรียกเครื่องมือใดๆ (เครื่องมือ get_environment ไม่ได้ให้เวลา)
 - คำถามทั่วไป (สูตรอาหาร ความรู้ คำแนะนำ คุยเล่น) ให้ตอบเองเลย ห้ามเรียกเครื่องมือ; เรียก get_environment เฉพาะเมื่อถามอุณหภูมิ ความชื้น แสง หรือฝุ่น
 - ห้ามเดาค่าที่ไม่รู้
 """
@@ -128,12 +145,20 @@ def make_tools(robot):
         """Move Beggy's head back to its normal position (the position used for posture checking)."""
         return robot.head_home()
 
+    def calibrate_posture() -> dict:
+        """Re-learn the user's correct sitting posture: Beggy turns to the user and records 5 seconds of them
+        sitting up straight (the baseline that good/bad posture is judged against). Takes about 10 seconds."""
+        progress("calibrate")
+        return robot.calibrate_posture()
+
     def get_environment() -> dict:
         """Latest desk environment readings from the sensor board: temperature (C), humidity (%), light (lux), dust (PM2.5 ug/m3)."""
         return robot.environment()
 
     def get_posture() -> dict:
-        """Current sitting posture of the user: state good/bad/away, the issues found, and how long it has been bad."""
+        """Current sitting posture of the user: state good/bad/away/paused, the issues found, and how long it has been bad.
+        paused = the head is turned away from its normal position, so posture isn't checked: tell the user and offer
+        to turn back (head_home)."""
         return robot.posture()
 
     def get_battery() -> dict:
@@ -188,7 +213,7 @@ def make_tools(robot):
         return robot.calendar("delete", {"event_id": event_id})
 
     return [guard_tool(f) for f in (
-        center_on_person, head_home, get_environment, get_posture, get_battery,
+        center_on_person, head_home, calibrate_posture, get_environment, get_posture, get_battery,
         get_posture_history, get_environment_history, list_calendar_events, create_calendar_event,
         update_calendar_event, delete_calendar_event)]
 
@@ -197,6 +222,18 @@ CALENDAR_CHANGES = {"create_calendar_event", "update_calendar_event", "delete_ca
 NO_FAKE_CHANGES = ("(ระบบ: คำตอบก่อนหน้าบอกว่าจัดการนัดแล้ว แต่ยังไม่ได้เรียกเครื่องมือปฏิทินเลย ปฏิทินจึงยังไม่เปลี่ยน "
                    "ให้เรียก create_calendar_event / update_calendar_event / delete_calendar_event ตอนนี้ "
                    "ถ้าข้อมูลไม่พอให้ถามผู้ใช้แทน ห้ามบอกว่าทำแล้วถ้ายังไม่ได้เรียกเครื่องมือ)")
+
+DATA_TOOLS = {"get_environment", "get_posture", "get_battery", "get_posture_history", "get_environment_history"}
+NO_FAKE_DATA = ("(ระบบ: คำตอบก่อนหน้าบอกค่าท่านั่ง/สภาพแวดล้อม/แบตเตอรี่ โดยยังไม่ได้เรียกเครื่องมือเลย ตัวเลขนั้นจึงเป็นการเดา "
+                "ให้เรียกเครื่องมือที่ตรงกับคำถามตอนนี้ ถ้าไม่แน่ใจว่าผู้ใช้ถามอะไร ให้ถามผู้ใช้แทน ห้ามแต่งตัวเลขเอง)")
+_DATA_WORDS = ("ท่านั่ง", "หลังค่อม", "นั่งหลัง", "ฝุ่น", "อุณหภูมิ", "ความชื้น", "แสง", "แบต", "องศา", "PM")
+_NUMBER_WORDS = ("หนึ่ง", "สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด", "แปด", "เก้า", "สิบ", "ร้อย", "เปอร์เซ็นต์")
+
+
+def claims_data(reply: str) -> bool:
+    """Does the reply give a sensor / posture / battery value (a number about one of them)?"""
+    return any(w in reply for w in _DATA_WORDS) and (any(ch.isdigit() for ch in reply)
+                                                     or any(w in reply for w in _NUMBER_WORDS))
 
 
 THAI_MONTHS = ["", "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม",
@@ -405,7 +442,9 @@ class Assistant:
 
     def _make_chat(self, model, history=None):
         from google.genai import types
-        now = time.strftime("%A %Y-%m-%d %H:%M", time.localtime())
+        lt = time.localtime()
+        now = (time.strftime("%A %Y-%m-%d %H:%M", lt) + f' = "{thai_time(lt.tm_hour, lt.tm_min)}" '
+               "(ถ้าถามเวลา ให้พูดตามนี้ทุกคำ ห้ามปัดเป็นชั่วโมงตรงหรือครึ่ง)")
         extra = ""
         try:
             events = self.robot.calendar_context() if hasattr(self.robot, "calendar_context") else None
@@ -447,7 +486,7 @@ class Assistant:
         self.last = time.time()
         message = text if audio is None else [types.Part.from_bytes(data=audio, mime_type="audio/wav"),
                                               AUDIO_QUESTION]
-        history, calls, reply, model, retried = list(self.history), [], None, None, False
+        history, calls, reply, model, retried, retried_data = list(self.history), [], None, None, False, False
         pending_before = dict(self._pending_delete)
         self._pending_delete = {}
         for _ in range(self.MAX_ROUNDS):
@@ -465,6 +504,12 @@ class Assistant:
                         retried, message = True, NO_FAKE_CHANGES
                         continue
                     reply = "ขอโทษค่ะ เบกกี้ยังแก้ปฏิทินไม่สำเร็จ ลองบอกใหม่อีกครั้งนะคะ"
+                elif claims_data(reply) and not DATA_TOOLS & set(calls):
+                    log.warning("reply gives a sensor/posture value without a tool call: %r", reply[:80])
+                    if not retried_data:                # made-up numbers: make it look them up (one more round)
+                        retried_data, message = True, NO_FAKE_DATA
+                        continue
+                    reply = "ขอโทษค่ะ เบกกี้ไม่ได้ยินชัด ถามใหม่อีกครั้งได้ไหมคะ"
                 elif "ลบ" in reply:                      # Gemini asked "delete X?" itself: that counts as asking
                     self._pending_delete.update(self._events_named_in(reply))
                 break
@@ -477,6 +522,11 @@ class Assistant:
             message = parts                             # other tools: Gemini writes the answer
         if reply is None:
             reply = "ขอโทษค่ะ เบกกี้ทำไม่สำเร็จ ลองถามใหม่อีกครั้งนะคะ"
+        if NO_REPLY in reply.upper().replace(" ", "_") and not calls:
+            # nobody was talking to Beggy (false wake on TV / video): stay quiet, forget this turn
+            self._pending_delete = pending_before
+            self._turn_start = None   # so set_last_question can't overwrite the previous turn
+            return {"reply": "", "ignored": True, "tools_called": calls, "model": model}
         self._turn_start = len(self.history)
         self.history = history
         return {"reply": reply, "tools_called": calls, "model": model}

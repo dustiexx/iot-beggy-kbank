@@ -25,6 +25,8 @@ class Baseline:
     neck_ratio: float
     head_drop: float
     shoulder_tilt_deg: float
+    pan: float | None = None     # head position the baseline was taken at (Beggy's posture home)
+    tilt: float | None = None
 
     @classmethod
     def from_samples(cls, samples: list[PostureFeatures]) -> "Baseline":

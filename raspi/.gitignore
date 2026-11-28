@@ -13,4 +13,5 @@ eval_out/
 secrets/
 wakeword_data/
 head_state.json
+head_calibration.json
 voice_debug/

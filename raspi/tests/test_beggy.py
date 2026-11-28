@@ -539,3 +539,187 @@ def test_gtts_is_asked_again_when_slow(monkeypatch):
     t0 = time.time()
     assert sp.synth("สวัสดี", "v")[0] == b"mp3" and time.time() - t0 < 2.5 and len(calls) == 2
 
+
+
+def test_made_up_sensor_numbers_are_retried_with_a_tool():
+    a = _scripted_assistant([("วันนี้คุณนั่งหลังค่อมไปยี่สิบเอ็ดนาทีค่ะ", []), ("", [("get_environment", {})]),
+                             ("ฝุ่นสิบสองค่ะ", [])])
+    r = a.ask("ฝุ่นเยอะไหม")
+    assert r["reply"] == "ฝุ่นสิบสองค่ะ" and a.ran == [("env",)]
+    a = _scripted_assistant([("นั่งหลังค่อม 21 นาทีค่ะ", []), ("นั่งหลังค่อม 21 นาทีค่ะ", [])])
+    assert "ไม่ได้ยิน" in a.ask("...")["reply"]
+
+
+def test_claims_data():
+    from beggy.assistant import claims_data
+    assert claims_data("วันนี้เบกกี้บันทึกว่านั่งหลังค่อมไปยี่สิบเอ็ดนาทีค่ะ")
+    assert not claims_data("ตอนนี้ตีสามสิบเก้านาทีค่ะ") and not claims_data("นั่งตัวตรงนะคะ")
+
+
+
+def test_loud_enough_skips_the_wake_word():
+    import numpy as np
+    from beggy.workers import loud_enough
+    from voice.config import VoiceConfig
+    cfg = VoiceConfig()
+    wake = np.full(cfg.rate, 3000, np.int16)            # loud "hey Beggy" in the pre-roll
+    faint = np.full(cfg.rate * 2, 600, np.int16)         # then only faint noise
+    assert not loud_enough(np.concatenate([wake, faint]), cfg, skip_s=1.0)
+    assert loud_enough(np.concatenate([wake, faint, np.full(cfg.rate, 1500, np.int16)]), cfg, skip_s=1.0)
+
+
+def test_audio_nobody_said_to_beggy_gets_no_reply():
+    a = _scripted_assistant([("NO_REPLY", [])])
+    r = a.ask("คือความน่ากลัวของมันน่ะค่ะ")
+    assert r["reply"] == "" and r["ignored"] and a.history == []        # silent, turn forgotten
+    b = _scripted_assistant([("NO_REPLY", [])])
+    b.history, b._turn_start = [_types.SimpleNamespace(role="user")], 0
+    b.ask("เสียงทีวี")
+    assert b._turn_start is None                                       # earlier turn can't be overwritten
+
+
+def test_ignored_turn_is_not_spoken(tmp_path):
+    w, events, said = _worker(tmp_path, stt_text="คือความน่ากลัวของมันน่ะค่ะ")
+    w.assistant.ask = lambda text=None, audio=None: {"reply": "", "ignored": True, "tools_called": [], "model": "m"}
+    out = w.handle_audio(b"RIFF")
+    assert out["type"] == "ignored" and said == [] and events[-1]["type"] == "ignored"
+
+
+def test_false_wakes_are_kept_apart(tmp_path):
+    w, _, _ = _worker(tmp_path)
+    w._keep_for_debug(b"x", prefix="false99")
+    w._keep_for_debug(b"y", prefix="near93")
+    assert sorted(p.name.split("_")[0] for p in w.DEBUG_DIR.iterdir()) == ["false99", "near93"]
+
+
+def test_head_move_reply_has_no_offer_and_no_question():
+    from beggy.workers import head_only, is_question, strip_offer
+    r = strip_offer("เบกกี้หันมาหาแล้วค่ะ มีอะไรให้ช่วยบอกได้เลยนะคะ")
+    assert r == "เบกกี้หันมาหาแล้วค่ะ" and not is_question(r)
+    assert strip_offer("หันมาแล้วค่ะ") == "หันมาแล้วค่ะ"
+    assert head_only(["center_on_person"]) and not head_only(["center_on_person", "get_posture"]) and not head_only([])
+
+
+def test_claimed_head_move_without_tool():
+    from beggy.workers import claimed_head_move
+    assert claimed_head_move("หันมาแล้วค่ะ", []) == "center_on_person"
+    assert claimed_head_move("หันกลับท่าปกติแล้วค่ะ", []) == "head_home"
+    assert claimed_head_move("หันมาแล้วค่ะ", ["center_on_person"]) is None
+    assert claimed_head_move("ตอนนี้ 25 องศาค่ะ", []) is None
+    assert claimed_head_move("ขอโทษค่ะ เบกกี้หันไม่ได้", []) is None
+
+
+def test_center_failure_replaces_turned_reply():
+    from types import SimpleNamespace
+    from beggy.workers import CENTER_FAILED_SAY, VoiceWorker
+    said = []
+    w = VoiceWorker.__new__(VoiceWorker)
+    w.robot = SimpleNamespace(last_center={"status": "no_person"})
+    w.speaker = SimpleNamespace(say=lambda text, voice: said.append(text) or {})
+    w.settings = SimpleNamespace(get=lambda: {"tts_voice": "x"})
+    w.bus = lambda *a, **k: None
+    out = w._finish("หันมาหน่อย", {"reply": "หันมาแล้วค่ะ", "tools_called": ["center_on_person"]}, 1.0, "voice", True)
+    assert out["reply"] == CENTER_FAILED_SAY["no_person"] == said[0]
+
+
+# ---------------------------------------------------------------- spoken alerts
+def _alert_worker(posture=None, calendar=None, busy=False, **rt):
+    import threading
+    from types import SimpleNamespace
+    from beggy.alerts import AlertWorker
+    settings = {"posture_alert_enabled": True, "posture_alert_repeat_s": 300.0,
+                "calendar_alert_enabled": True, "calendar_alert_min": 30.0, **rt}
+    lock = threading.Lock()
+    if busy:
+        lock.acquire()
+    robot = SimpleNamespace(posture=lambda: posture or {"state": "good"},
+                            _get=lambda name, typ=None: calendar, voice=SimpleNamespace(busy=lock))
+    said, sent = [], []
+    w = AlertWorker(robot, SimpleNamespace(get=lambda: settings), lambda n, p: sent.append((n, p)), said.append)
+    return w, said, sent
+
+
+def test_posture_alert_once_then_repeat_and_reset():
+    import time
+    bad = {"state": "bad", "issues": ["slouch"], "unix_ms": int(time.time() * 1000)}
+    w, said, sent = _alert_worker(bad)
+    w.check_posture(100.0)
+    w.check_posture(150.0)                       # still bad, within repeat time: quiet
+    assert said == ["นั่งหลังค่อมอยู่นะคะ ลองนั่งหลังตรงหน่อยค่ะ"] and sent[0][1]["type"] == "posture_alert"
+    w.check_posture(401.0)                       # 5 min later and still bad: again
+    assert len(said) == 2
+    w.robot.posture = lambda: {"state": "good"}
+    w.check_posture(402.0)
+    w.robot.posture = lambda: bad
+    w.check_posture(403.0)                       # a new bad stretch alerts right away
+    assert len(said) == 3
+
+
+def test_posture_alert_skips_stale_status_and_busy_voice():
+    import time
+    stale = {"state": "bad", "issues": ["slouch"], "unix_ms": int(time.time() * 1000) - 60_000}
+    w, said, _ = _alert_worker(stale)
+    w.check_posture(1.0)
+    assert said == []                            # vision stopped: old "bad" is not repeated forever
+    fresh = {**stale, "unix_ms": int(time.time() * 1000)}
+    w, said, _ = _alert_worker(fresh, busy=True)
+    w.check_posture(1.0)
+    assert said == []                            # Beggy is talking: wait
+
+
+def test_calendar_alert_once_per_event_and_again_if_moved():
+    import datetime as dt
+    now = dt.datetime(2026, 11, 29, 14, 0, tzinfo=dt.timezone(dt.timedelta(hours=7)))
+    ev = {"id": "a", "title": "ประชุม", "start": "2026-11-29T14:20:00+07:00", "all_day": False}
+    far = {"id": "b", "title": "ไกล", "start": "2026-11-29T16:00:00+07:00", "all_day": False}
+    allday = {"id": "c", "title": "วันหยุด", "start": "2026-11-29", "all_day": True}
+    w, said, sent = _alert_worker(calendar={"events": [ev, far, allday]})
+    w.check_calendar(now)
+    w.check_calendar(now)
+    assert said == ["อีก 20 นาทีจะถึงนัด ประชุมแล้วค่ะ"] and sent[0][1]["type"] == "calendar_alert"
+    w.robot._get = lambda name, typ=None: {"events": [{**ev, "start": "2026-11-29T14:25:00+07:00"}]}
+    w.check_calendar(now)                        # moved to a new time: announced again
+    assert len(said) == 2
+
+
+def test_calibration_reply_is_the_real_result():
+    from beggy.workers import calibration_text, is_question
+    ok = calibration_text({"status": "calibrated", "frames": 150})
+    assert "เรียบร้อย" in ok and not is_question(ok)
+    assert "ไม่เห็นใคร" in calibration_text({"status": "error", "error": "no one in front of the camera"})
+    assert "ไหล่" in calibration_text({"status": "error", "error": "head and both shoulders must be in view"})
+
+
+
+# ---------------------------------------------------------------- battery: weakest cell
+def _reading(**kw):
+    r = {"percent": 58, "current_ma": -900, "plugged_in": False, "charging": False,
+         "min_cell_v": 3.66, "cell_v": [3.66, 3.85, 3.87, 3.84], "minutes_to_empty": 200}
+    r.update(kw)
+    return r
+
+
+def test_cell_percent_curve():
+    from beggy.ups import cell_percent
+    assert cell_percent(4.25) == 100 and cell_percent(3.0) == 0
+    assert cell_percent(3.84) == 50 and 5 < cell_percent(3.66) < 10
+
+
+def test_effective_percent_uses_weakest_cell_only_when_discharging():
+    from beggy.ups import effective
+    e = effective(_reading())
+    assert e["gauge_percent"] == 58 and e["percent"] == e["cell_percent"] < 10   # the 2026-11-28 case
+    c = effective(_reading(current_ma=800, plugged_in=True, charging=True))
+    assert c["percent"] == 58                                                  # charging: gauge kept
+
+
+def test_battery_shutdown_needs_three_low_readings_unplugged():
+    from types import SimpleNamespace
+    from beggy.workers import BatteryWorker
+    w = BatteryWorker(SimpleNamespace(get=lambda: {}), lambda *a: None, shutdown=lambda: None)
+    low = _reading(min_cell_v=3.25)
+    assert [w.check_critical(low, 3.30) for _ in range(3)] == [False, False, True]
+    w.low_count = 0
+    assert not w.check_critical(_reading(min_cell_v=3.25, plugged_in=True, current_ma=500), 3.30)
+    assert not w.check_critical(low, 0)                       # disabled
+    assert w.next_wait(_reading(min_cell_v=3.45), 30) == 5.0 and w.next_wait(_reading(min_cell_v=3.9), 30) == 30

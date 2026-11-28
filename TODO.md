@@ -1,4 +1,4 @@
-# Beggy: TODO (อัปเดต 27 พ.ย. 2026)
+# Beggy: TODO (อัปเดต 28 พ.ย. 2026)
 
 **Deadline:** สไลด์ + วิดีโอ ส่ง myCourseVille **2 ธ.ค. 2026, 9:00 น.**
 โค้ด Pi อยู่ที่ branch [`raspi`](https://github.com/dustiexx/iot-beggy-kbank/tree/raspi) วิธีใช้ทั้งหมดอยู่ใน `raspi/README.md`
@@ -11,13 +11,15 @@
 - **Server กลาง** `beggy_main.py`: รวม posture, voice, servo, battery, MQTT, HTTP API ไว้ใน process เดียว
 - **Voice:** "hey Beggy" (wake word ที่เทรนเอง) → Gemini 3.1 Flash Lite ฟังเสียงคำถามโดยตรง + tools (STT ทำคู่กันเพื่อเก็บข้อความ, ถ้าเน็ต/Gemini ล่มใช้ Whisper offline) → TTS (edge-tts กับ gTTS แข่งกัน, espeak-ng offline)
   - ถ้าเบกกี้ถามกลับ จะฟังคำตอบต่อ 6 วิโดยไม่ต้องเรียกชื่อใหม่ / เข้าใจเวลาแบบไทย (บ่ายโมง = 13:00)
+  - มีเสียง "ติ๊ง" ตอนได้ยินคำปลุก, เสียงเบาเกินไม่ส่ง Gemini, กันเบกกี้มั่วตัวเลข/เวลา/ทำสิ่งที่ทำไม่ได้ (28 พ.ย.)
+  - ถ้าตื่นผิดเพราะเสียงคลิป/ทีวี (ไม่มีใครพูดกับเบกกี้) จะเงียบไม่ตอบ, ถามค่า sensor ตอบเฉพาะค่าที่ถาม (28 พ.ย.)
 - **Gemini tools:** หันกล้องหาคน, อ่านค่า sensor, ท่านั่ง, แบต, Google Calendar (ดู/สร้าง/แก้/ลบ), ประวัติย้อนหลัง (ผ่าน backend)
 - **Servo pan/tilt:** หันกล้องให้คนอยู่กลางเฟรม (ทดสอบด้วยหัวจำลองแล้ว)
-- **แบต UPS HAT (E) ผ่าน I2C:** เตือนแบบ iPhone ที่ 20% และ 10%
+- **แบต UPS HAT (E) ผ่าน I2C:** เตือนแบบ iPhone ที่ 20% และ 10% 🆕 `percent` ตอนใช้แบต = ค่าที่ต่ำกว่าระหว่าง fuel gauge ของ HAT (`gauge_percent`) กับ % จากเซลล์ที่อ่อนสุด (`cell_percent`) เพราะแพ็กดับเมื่อเซลล์อ่อนสุดหมด (11-28 gauge บอก 58% แต่ดับ เซลล์ 1 ต่ำกว่าก้อนอื่น ~0.15–0.2 V) + event `battery_critical` ก่อนปิดเครื่อง
 - **systemd:** เปิดเองตอนบูต, restart เองถ้าล่ม
 - **Evaluation script:** วัด fps + accuracy + confusion matrix + ภาพกรณีถูก/ผิด
 - **Google Calendar:** ตั้ง OAuth + login แล้ว (23 พ.ย.) ทดสอบอ่าน/สร้าง/ลบนัดบนปฏิทินจริงผ่าน
-- **Tests:** 70 ข้อผ่าน
+- **Tests:** 95 ข้อผ่าน
 
 ## 📡 MQTT topics (สัญญากลางของทั้งทีม)
 
@@ -26,7 +28,7 @@
 | topic | ผู้ส่ง (publish) | ผู้รับ (subscribe) | ใช้ทำอะไร |
 |---|---|---|---|
 | `beggy/esp/env` | ESP32 | Pi, AWS | temp, humi, light, ฝุ่น: Pi เก็บค่าล่าสุดไว้ตอบคำถามเสียง, AWS เก็บลง DB + แจ้งเตือนฝุ่น |
-| `beggy/pi/posture` | Pi | AWS | ท่านั่ง (ตอน state เปลี่ยน + status ทุก 5 วิ) → DB + แจ้งเตือน posture |
+| `beggy/pi/posture` | Pi | AWS | ท่านั่ง (ตอน state เปลี่ยน + status ทุก 5 วิ) → DB + แจ้งเตือน posture; 🆕 `posture_alert` ตอนที่เบกกี้พูดเตือนท่านั่ง (`issues`, `bad_seconds`, `text` ที่พูด) และ state `paused` ตอนหัวไม่ได้อยู่ท่าปกติ (ไม่ตรวจท่านั่ง) |
 | `beggy/pi/battery` | Pi | AWS | แบตทุก 30 วิ + `battery_low` → DB + dashboard |
 | `beggy/pi/voice` | Pi | AWS | สิ่งที่ผู้ใช้พูด + คำตอบของเบกกี้ → DB + dashboard |
 | `beggy/pi/head` | Pi | AWS | ผลการหันกล้องหาคน → dashboard |
@@ -39,7 +41,7 @@
 
 ### รายละเอียด `beggy/pi/calendar`
 
-Pi ส่งข้อความ 5 แบบ:
+Pi ส่งข้อความ 6 แบบ:
 
 | `type` | ส่งเมื่อ | ข้อมูล |
 |---|---|---|
@@ -47,6 +49,7 @@ Pi ส่งข้อความ 5 แบบ:
 | `calendar_created` | ทันทีที่เบกกี้สร้างนัดจากคำสั่งเสียง | `id`, `title`, `start`, `end`, `all_day`, `location` |
 | `calendar_updated` 🆕 | ทันทีที่เบกกี้เลื่อนเวลา/เปลี่ยนชื่อนัด (`id` เดิม) | ข้อมูลใหม่ของนัด: `id`, `title`, `start`, `end`, `all_day`, `location` → ถ้าแจ้งเตือนนัดนี้ไปแล้ว ให้ใช้เวลาใหม่ |
 | `calendar_deleted` | ทันทีที่เบกกี้ลบนัดจากคำสั่งเสียง (หลังผู้ใช้ยืนยัน) | ข้อมูลของนัดที่ถูกลบ: `id`, `title`, `start`, `end`, `all_day`, `location` |
+| `calendar_alert` 🆕 | ตอนที่เบกกี้พูดเตือนว่านัดใกล้ถึง (ครั้งเดียวต่อนัด, ก่อน `calendar_alert_min` นาที) | `id`, `title`, `start`, `minutes` ที่เหลือ, `text` ที่พูด |
 | `calendar_error` | ทุก 5 นาทีแทน `calendar_upcoming` ถ้าอ่านปฏิทินไม่ได้ | `reason`: `not_connected` (ยังไม่ login), `login_expired` (ครบ 7 วัน ต้อง login ใหม่), `api_error` (เน็ต/Google มีปัญหา) + `error` ข้อความ |
 
 แต่ละ event: `{"id", "title", "start", "end", "all_day", "location"}` เวลาเป็น ISO 8601 `+07:00`
@@ -66,7 +69,11 @@ Pi ส่งข้อความ 5 แบบ:
 | `posture_enabled` | `true` | เปิด/ปิดการตรวจท่านั่ง |
 | `posture_bad_after_s` | `10` | ท่าไม่ดีต่อเนื่องกี่วินาทีถึงเตือน |
 | `posture_status_every_s` | `5` | ส่ง posture status ขึ้น AWS ทุกกี่วินาที |
-| `head_auto_home_s` | `30` | หลังหันหาคน กลับท่าปกติ (ตำแหน่งตรวจท่านั่ง) ภายในกี่วินาที |
+| `posture_alert_enabled` 🆕 | `true` | เบกกี้พูดเตือนเมื่อท่านั่งไม่ดี |
+| `posture_alert_repeat_s` 🆕 | `300` | ถ้ายังนั่งไม่ดีอยู่ เตือนซ้ำทุกกี่วินาที |
+| `calendar_alert_enabled` 🆕 | `true` | เบกกี้พูดเตือนเมื่อนัดใกล้ถึง |
+| `calendar_alert_min` 🆕 | `30` | เตือนก่อนนัดกี่นาที |
+| `head_follow` 🆕 | `false` | หันหัวตามคนอัตโนมัติ (ซ้าย-ขวา) |
 | `voice_enabled` | `true` | เปิด/ปิดระบบเสียง |
 | `wakeword` | `"models/hey_beggy.joblib"` | คำปลุก "hey Beggy" (สำรอง: `"hey_jarvis"` คู่กับ threshold 0.4) ⚠️ มีผลหลังรีสตาร์ท service |
 | `wake_threshold` | `0.98` | ความไวของคำปลุก (0–1, ต่ำ = ไวขึ้นแต่ปลุกผิดบ่อยขึ้น) |
@@ -74,6 +81,7 @@ Pi ส่งข้อความ 5 แบบ:
 | `battery_every_s` | `30` | อ่านแบตทุกกี่วินาที |
 | `battery_low_pct` | `20` | เตือนแบตต่ำครั้งแรกที่กี่ % |
 | `battery_very_low_pct` | `10` | เตือนแบตต่ำครั้งที่สองที่กี่ % |
+| `battery_shutdown_cell_v` 🆕 | `3.30` | ถ้าถอดสายชาร์จอยู่และเซลล์ที่อ่อนสุดต่ำกว่าค่านี้ 3 ครั้งติด เบกกี้พูดเตือนแล้วปิดเครื่องเอง (0 = ไม่ปิด) |
 
 ค่าฮาร์ดแวร์ เช่น broker, กล้อง, servo, ลำโพง และ backend URL อยู่ในไฟล์ `raspi/.env` บน Pi ตั้งได้จากที่ Pi เท่านั้น เปลี่ยนจาก dashboard ไม่ได้
 
@@ -83,8 +91,10 @@ Pi ส่งข้อความ 5 แบบ:
 
 - [x] **AWS IoT Core (broker):** Pi ต่อ AWS ได้แล้ว (26 พ.ย.)
 - [ ] **ทีม backend: เพิ่ม `iot:RetainPublish` ใน policy ของ thing** ตอนนี้ AWS ตัดการเชื่อมต่อถ้า publish แบบ retain (รวม last will) Pi เลยปิด retain ไว้ก่อน (`MQTT_RETAIN=false`) ทำให้ `beggy/pi/status` ไม่ค้างค่าไว้ **ทีม ESP32 ก็จะโดนเหมือนกันถ้า publish `beggy/esp/env` แบบ retain**
-- [ ] **ทีม backend: History API** ให้เบกกี้ตอบคำถามย้อนหลังได้ เช่น "วันนี้นั่งค่อมนานแค่ไหน" หรือ "ฝุ่นสัปดาห์นี้เป็นยังไง" Pi ทำฝั่งตัวเองเสร็จแล้ว รอ backend ทำ 2 endpoint ตามสเปกด้านบนของไฟล์ `raspi/beggy/history.py` เสร็จแล้วส่ง URL + API key ให้ฝั่ง Pi ใส่ `.env`
-- [ ] **ทีม ESP32:** (1) ยืนยันชื่อ topic และ field JSON ตอนนี้ Pi รออ่าน `beggy/esp/env` เป็น `{"temperature_c", "humidity_pct", "light_lux", "dust_pm25"}` ถ้าใช้ชื่ออื่นบอกฝั่ง Pi (2) publish ด้วย `retain=true` Pi จะได้ค่าล่าสุดทันทีหลังรีสตาร์ท
+- [ ] **ทีม backend: History API** (ทำแล้ว รอ deploy ~29 พ.ย.) ให้เบกกี้ตอบคำถามย้อนหลังได้ เช่น "วันนี้นั่งค่อมนานแค่ไหน" หรือ "ฝุ่นสัปดาห์นี้เป็นยังไง" Pi ทำฝั่งตัวเองเสร็จแล้ว รอ backend ทำ 2 endpoint ตามสเปกด้านบนของไฟล์ `raspi/beggy/history.py` เสร็จแล้วส่ง URL + API key ให้ฝั่ง Pi ใส่ `.env`
+- [x] **ESP32 ส่งข้อมูลขึ้น AWS แล้ว** (28 พ.ย.) ส่งทุก 5 วิ + ส่งทันทีเมื่อค่าเปลี่ยนมาก (dashboard realtime), จำ Wi-Fi ได้ 3 ตัว (branch `esp`) เหลือ: ค่า Voc ของ sensor ฝุ่นปรับลงเองจนอ่านได้ 0 บางครั้ง, อย่าส่องไฟใส่ sensor ฝุ่น
+- [ ] **ทีม ESP32 (เดิม):** (1) ยืนยันชื่อ topic และ field JSON ตอนนี้ Pi รออ่าน `beggy/esp/env` เป็น `{"temperature_c", "humidity_pct", "light_lux", "dust_pm25"}` ถ้าใช้ชื่ออื่นบอกฝั่ง Pi (2) publish ด้วย `retain=true` Pi จะได้ค่าล่าสุดทันทีหลังรีสตาร์ท
+- [ ] **ทีม backend + dashboard: realtime + history (ข้อ 13, 2 คะแนน)** ตอน 28 พ.ย. ใน GitHub ยังไม่มีโค้ด dashboard / WebSocket ต้องมี: ค่าขยับเองบนจอไม่ต้อง refresh + กราฟย้อนหลังจาก DB
 - [ ] **วัดผล posture (เกณฑ์ข้อ 9, 2 คะแนน):** นั่งหน้ากล้อง calibrate แล้วรัน `eval_posture.py` ใช้เวลาประมาณ 3 นาที/รอบ ได้ตัวเลข + ภาพใส่สไลด์เลย
 
 ## 🟡 รอของ / ต้องมีคนทำ
@@ -99,6 +109,7 @@ Pi ส่งข้อความ 5 แบบ:
 - [x] **คุยกับเบกกี้ด้วยไมค์จริง** ใช้ได้แล้ว (26–27 พ.ย.): ถามเวลา, สร้าง/แก้/ลบนัด ตอบได้ ช้าสุดตอน Gemini ไม่ว่าง (503/504)
 - [x] **Wake word "hey Beggy":** ใช้งานแล้ว (model v5 อยู่ใน git, threshold 0.98) ทดสอบสด: ปลุกติด 31/31 ครั้ง, ปลุกผิดเองประมาณ 1 ครั้ง/10 นาทีตอนมีคนคุย/เปิดทีวี
 - [ ] **ให้ทุกคนในทีมอัดเสียง "hey Beggy"** คนละ 20–40 ครั้ง (ตอนนี้เทรนจากเสียงคนเดียว อาจไม่ติดกับเสียงคนอื่น/กรรมการ): หยุด service ก่อน `sudo systemctl stop beggy` แล้ว `wakeword_train.py record-pos` เสร็จแล้ว `sudo systemctl start beggy` จากนั้นฝั่ง Pi เทรนใหม่
+- [ ] **ปลุกผิดเองตอนเปิดคลิป/ทีวีใกล้ๆ** (คะแนนถึง 0.999 ปรับ threshold ไม่ช่วย) ตอนนี้เบกกี้เงียบไม่ตอบแล้ว แต่ยังเสีย Gemini ~2 requests/ครั้ง ทางแก้: เปิดเบกกี้ทิ้งไว้ใกล้คลิป ให้เก็บเสียงที่ปลุกผิดใน `voice_debug/false*.wav` แล้วเทรน wake word ใหม่
 - [ ] **ไมค์ USB ค้างเองประมาณทุก 15 นาที** (ไม่มี error จาก kernel) โค้ดเปิดใหม่ให้อัตโนมัติใน 2 วิแล้ว ถ้ามีไมค์ตัวอื่นลองเปลี่ยนดู
 
 ## 🔁 ต้องทำซ้ำเป็นระยะ

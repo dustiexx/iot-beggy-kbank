@@ -86,6 +86,17 @@ def test_baseline_roundtrip(tmp_path):
     assert Baseline.load(p) == b
 
 
+def test_baseline_keeps_head_pose_and_loads_old_files(tmp_path):
+    b = Baseline.from_samples([feats(), feats(), feats()])
+    b.pan, b.tilt = 95.0, 88.0
+    p = tmp_path / "cal.json"
+    b.save(p)
+    assert Baseline.load(p) == b
+    old = tmp_path / "old.json"   # calibration.json written before the head pose was stored
+    old.write_text('{"shoulder_width": 300, "neck_ratio": 0.5, "head_drop": 0.0, "shoulder_tilt_deg": 0.0}')
+    assert Baseline.load(old).pan is None
+
+
 def test_implausible_skeletons_are_rejected():
     # what MediaPipe fitted onto an empty chair: tiny, tilted, ears below shoulders
     assert feats(shoulder_half=0.003) is None                    # shoulders ~4 px wide

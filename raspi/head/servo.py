@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -76,10 +78,13 @@ class HwPwmHead(Head):
     """
     PERIOD_NS = 20_000_000                      # 50 Hz
     CHANNEL = {12: 0, 13: 1, 18: 2, 19: 3}      # GPIO -> RP1 PWM0 channel
-    STEP_DEG = 1.0
+    FRAME_S = 0.02                              # one position update per 50 Hz PWM frame
 
     def __init__(self, cfg: HeadConfig, sysfs: str = "/sys/class/pwm"):
-        self._last: dict[int, float] = {}
+        self._last: dict[int, float] = {}      # last angle sent per pin (kept after release: the gears hold it)
+        self._on: set[int] = set()             # pins currently pulsing
+        self._lock = threading.RLock()
+        self._release_timer: threading.Timer | None = None
         self.chip = self._find_chip(Path(sysfs))
         self.pins = {"pan": cfg.pan_pin, "tilt": cfg.tilt_pin}
         for pin in self.pins.values():
@@ -89,6 +94,9 @@ class HwPwmHead(Head):
         super().__init__(cfg)
         if cfg.pan_continuous:                  # position is an estimate, kept across processes
             self.pan = self._load_pan_estimate()
+        else:                                   # last angles from the previous run: first move slews too
+            for axis, angle in self._load_angles().items():
+                self._last[self.pins[axis]] = angle
 
     @staticmethod
     def _find_chip(root: Path) -> Path:
@@ -123,20 +131,69 @@ class HwPwmHead(Head):
         return round(ms * 1_000_000)
 
     def _set(self, pin: int, angle: float) -> None:
-        self._put(self._ch(pin) / "duty_cycle", self.pulse_ns(angle))
-        if pin not in self._last:
-            self._put(self._ch(pin) / "enable", 1)
-        self._last[pin] = angle
+        with self._lock:
+            self._put(self._ch(pin) / "duty_cycle", self.pulse_ns(angle))
+            if pin not in self._on:
+                self._put(self._ch(pin) / "enable", 1)
+                self._on.add(pin)
+            self._last[pin] = angle
 
     def _slew(self, pin: int, target: float) -> None:
         cur = self._last.get(pin)
         if cur is None:                         # first move: position unknown, go straight there
             self._set(pin, target)
             return
-        n = max(1, int(abs(target - cur) / self.STEP_DEG))
+        if abs(target - cur) < 1e-6:            # already there: no pulses (re-enabling makes a resting servo twitch)
+            return
+        # One update per PWM frame (20 ms = when the servo reads a new pulse), position from an eased curve:
+        # slow start, top speed slew_deg_s in the middle, slow stop. Fixed-size steps with eased gaps made the
+        # start/stop visibly step ("tick... tick"); per-frame updates are how smooth slow servo motion is done.
+        # Cosine profile: position(t) = (1 - cos(pi t / T)) / 2, so T = distance * pi / (2 * top speed).
+        total = abs(target - cur) * math.pi / (2 * self.cfg.slew_deg_s)
+        n = max(1, math.ceil(total / self.FRAME_S))
+        dt = total / n
+        start = time.monotonic()
         for i in range(1, n + 1):
-            self._set(pin, cur + (target - cur) * i / n)
-            time.sleep(self.STEP_DEG / self.cfg.slew_deg_s)
+            frac = (1 - math.cos(math.pi * i / n)) / 2
+            self._set(pin, cur + (target - cur) * frac)
+            time.sleep(max(0.0, start + i * dt - time.monotonic()))   # absolute schedule: no drift
+
+    def _slew_axis(self, axis: str, target: float) -> None:
+        """Slew one servo; pan always finishes moving up (anti-backlash, see HeadConfig.pan_backlash_deg)."""
+        pin = self.pins[axis]
+        cur = self._last.get(pin)
+        b = self.cfg.pan_backlash_deg if axis == "pan" else 0.0
+        if b > 0 and cur is not None and target < cur - 1e-6:
+            self._slew(pin, max(self.cfg.pan_min, target - b))   # never past the calibrated limit
+        self._slew(pin, target)
+
+    def _schedule_release(self) -> None:
+        """Stop the pulses shortly after a move: a held SG90 keeps correcting itself (jitter, buzz)."""
+        if self.cfg.release_after_s <= 0:
+            return
+        with self._lock:
+            if self._release_timer:
+                self._release_timer.cancel()
+            self._release_timer = threading.Timer(self.cfg.release_after_s, self.release)
+            self._release_timer.daemon = True
+            self._release_timer.start()
+
+    def _load_angles(self) -> dict[str, float]:
+        try:
+            d = json.loads(Path(self.cfg.pan_state_path).read_text())
+            return {k: float(d[k]) for k in ("pan", "tilt") if k in d}
+        except (OSError, ValueError, TypeError):
+            return {}
+
+    def _save_angles(self) -> None:
+        if self.cfg.pan_continuous:
+            return                              # the file holds the pan estimate then
+        names = {pin: axis for axis, pin in self.pins.items()}
+        try:
+            Path(self.cfg.pan_state_path).write_text(
+                json.dumps({names[p]: round(a, 2) for p, a in self._last.items() if p in names}))
+        except OSError:
+            pass
 
     # --- 360 deg continuous-rotation pan: the pulse sets speed, so moves are timed spins ---
     def _load_pan_estimate(self) -> float:
@@ -189,8 +246,12 @@ class HwPwmHead(Head):
         self._save_pan_estimate(pan)
 
     def _write(self, pan, tilt):
-        self._slew(self.pins["pan"], pan)       # one servo at a time: smaller current peaks
-        self._slew(self.pins["tilt"], tilt)
+        with self._lock:
+            if self._release_timer:
+                self._release_timer.cancel()
+        self._slew_axis("pan", pan)             # one servo at a time: smaller current peaks
+        self._slew_axis("tilt", tilt)
+        self._schedule_release()
 
     def move_one(self, axis: str, angle: float) -> float:
         """Move only one servo (pan or tilt); the other is not touched / not powered up."""
@@ -200,15 +261,21 @@ class HwPwmHead(Head):
         if axis == "pan" and c.pan_continuous:
             self._pan_timed(self.pan, angle)
         else:
-            self._slew(self.pins[axis], angle)
+            with self._lock:
+                if self._release_timer:
+                    self._release_timer.cancel()
+            self._slew_axis(axis, angle)
+            self._schedule_release()
         setattr(self, axis, angle)
         return angle
 
     def release(self) -> None:
         """Stop the pulses: the servos go limp and quiet (no holding current)."""
-        for pin in list(self._last):
-            self._put(self._ch(pin) / "enable", 0)
-        self._last.clear()
+        with self._lock:
+            for pin in list(self._on):
+                self._put(self._ch(pin) / "enable", 0)
+            self._on.clear()
+            self._save_angles()
 
     def close(self):
         self.release()

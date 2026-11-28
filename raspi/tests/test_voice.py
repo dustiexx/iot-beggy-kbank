@@ -97,3 +97,19 @@ def test_record_utterance_keeps_the_preroll():
     pre = [np.full(cfg.chunk, 7, np.int16)] * 3
     audio = record_utterance(FakeMic(), cfg, 100.0, preroll=pre)
     assert audio is not None and (audio[:cfg.chunk] == 7).all()     # the words before the wake fired are kept
+
+
+def test_ding_is_not_taken_for_speech():
+    import numpy as np
+    from voice.config import VoiceConfig
+    from voice_main import record_utterance
+    cfg = VoiceConfig()
+    loud = np.full(cfg.chunk, 5000, np.int16)
+    quiet = np.zeros(cfg.chunk, np.int16)
+    ding_chunks = int(0.6 * cfg.rate / cfg.chunk)
+    seq = iter([loud] * ding_chunks + [quiet] * 200)
+
+    class M:
+        def read(self, timeout=3):
+            return next(seq)
+    assert record_utterance(M(), cfg, 100.0, start_timeout_s=1.0, ignore_s=0.6) is None   # only the ding: nothing

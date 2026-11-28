@@ -65,16 +65,20 @@ def cmd_level(args, cfg) -> int:
     return 0
 
 
-def record_utterance(mic: Mic, cfg: VoiceConfig, noise_floor: float, preroll=None, start_timeout_s=None):
+def record_utterance(mic: Mic, cfg: VoiceConfig, noise_floor: float, preroll=None, start_timeout_s=None,
+                     ignore_s: float = 0.0):
     """`preroll`: audio chunks from just before the wake word fired. People often say the question
     straight after "hey Beggy" and the detector fires a moment late, so without it the first words are lost."""
     ep = Endpointer(noise_floor, cfg.chunk / cfg.rate, start_timeout_s or cfg.start_timeout_s, cfg.end_silence_s,
                     cfg.max_record_s, cfg.speech_factor, cfg.min_speech_rms)
-    pre = collections.deque(preroll or [], maxlen=4 + len(preroll or []))   # + ~0.3 s before speech starts
+    ignore = int(ignore_s * cfg.rate / cfg.chunk)   # the wake "ding" is loud: don't take it for speech
+    pre = collections.deque(preroll or [], maxlen=4 + ignore + len(preroll or []))   # + ~0.3 s before speech
     chunks: list[np.ndarray] = []
+    n = 0
     while True:
         c = mic.read()
-        state = ep.push(rms(c))
+        n += 1
+        state = ep.push(0.0 if n <= ignore else rms(c))
         if state == "waiting":
             pre.append(c)
         elif state == "timeout":

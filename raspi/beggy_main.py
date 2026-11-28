@@ -32,6 +32,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from beggy.alerts import AlertWorker
 from beggy.mqtt import MqttLink
 from beggy.settings import ROOT, Env, Settings
 from beggy.tts import Speaker
@@ -50,6 +51,8 @@ class Robot:
         self.vision: VisionWorker | None = None
         self.voice: VoiceWorker | None = None
         self.started = time.time()
+        self.last_center: dict | None = None   # result of the last center_head (the voice reply must match it)
+        self.last_calibration: dict | None = None
 
     # everything any worker reports goes through here
     def bus(self, name: str, payload: dict, publish: bool = True):
@@ -70,13 +73,21 @@ class Robot:
     # --- tool / command actions ---
     def center_head(self):
         if not self.vision:
-            return {"status": "error", "error": "camera not running"}
-        return self.vision.request("center")
+            self.last_center = {"status": "error", "error": "camera not running"}
+        else:
+            self.last_center = self.vision.request("center")
+        return self.last_center
 
     def head_home(self):
         if not self.vision:
             return {"status": "error", "error": "camera not running"}
         return self.vision.request("home")
+
+    def calibrate_posture(self):
+        if not self.vision:
+            return {"status": "error", "error": "camera not running"}
+        self.last_calibration = self.vision.request("calibrate", timeout=30)
+        return self.last_calibration
 
     def environment(self):
         env = self._get("esp")
@@ -86,7 +97,11 @@ class Robot:
         return {**{k: v for k, v in env.items() if k not in ("unix_ms", "type", "device")}, "age_s": round(age)}
 
     def posture(self):
-        return self._get("posture", "posture_status") or self._get("posture") or {"state": "unknown"}
+        state, status = self._get("posture", "posture_state"), self._get("posture", "posture_status")
+        if state and state.get("state") == "paused" and (not status or state["unix_ms"] >= status["unix_ms"]):
+            return {"state": "paused", "reason": state.get("reason"),
+                    "note": "posture is only checked with the head at its normal position: say back to normal"}
+        return status or self._get("posture") or {"state": "unknown"}
 
     def battery(self):
         b = self._get("battery", "battery_status")
@@ -171,8 +186,10 @@ class Robot:
             return self.center_head()
         if action == "home":
             return self.head_home()
+        if action == "calibrate":
+            return self.calibrate_posture()
         if action == "say":
-            sp = Speaker(self.env.audio_out, ROOT / "tts_out", gain_db=self.env.audio_gain_db)
+            sp = getattr(self, "speaker", None) or Speaker(self.env.audio_out, ROOT / "tts_out", gain_db=self.env.audio_gain_db)
             return sp.say(str(data.get("text", "")), self.settings.get()["tts_voice"])
         if action == "ask":
             return self.ask(str(data.get("text", "")), speak=data.get("speak", True), source="api")
@@ -211,7 +228,39 @@ def make_api(robot: Robot, settings: Settings):
             except json.JSONDecodeError:
                 return None
 
+        def _view_stream(self):
+            """MJPEG stream of what posture sees (annotated), for a browser: GET /view."""
+            v = robot.vision
+            if not v:
+                return self._send(503, {"error": "camera not running"})
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            seq = -1
+            try:
+                while True:
+                    v.view_until = time.monotonic() + 3
+                    if v.jpeg is not None and v.jpeg_seq != seq:
+                        seq, jpg = v.jpeg_seq, v.jpeg
+                        self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                         + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
+                        self.wfile.flush()
+                    time.sleep(0.1)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        VIEW_PAGE = b"<!doctype html><meta charset=utf-8><title>Beggy camera</title>\n<body style='margin:0;background:#111;display:grid;place-items:center;height:100vh;color:#888;font:14px sans-serif'>\n<img id=v style='max-width:100%;max-height:100vh'><div id=s style='position:fixed;top:6px;right:10px'></div>\n<script>\nconst v=document.getElementById('v'),st=document.getElementById('s');\nconst sleep=ms=>new Promise(r=>setTimeout(r,ms));\nfunction find(b,x,y,from){for(let i=from;i<b.length-1;i++)if(b[i]===x&&b[i+1]===y)return i;return -1}\nasync function run(){for(;;){try{\n  const ctl=new AbortController();const r=await fetch('/view.mjpg?'+Date.now(),{signal:ctl.signal});\n  const rd=r.body.getReader();let buf=new Uint8Array(0);st.textContent='';\n  for(;;){\n    const t=setTimeout(()=>ctl.abort(),4000);            // no data for 4 s (Beggy restarted): reconnect\n    const {value,done}=await rd.read();clearTimeout(t);if(done)break;\n    const n=new Uint8Array(buf.length+value.length);n.set(buf);n.set(value,buf.length);buf=n;\n    for(;;){const a=find(buf,0xff,0xd8,0);if(a<0)break;const e=find(buf,0xff,0xd9,a+2);if(e<0)break;\n      const url=URL.createObjectURL(new Blob([buf.slice(a,e+2)],{type:'image/jpeg'}));\n      const old=v.src;v.src=url;if(old.startsWith('blob:'))URL.revokeObjectURL(old);buf=buf.slice(e+2)}\n  }}catch(e){}st.textContent='reconnecting...';await sleep(1000)}}\nrun();\n</script>"
+
         def do_GET(self):
+            if self.path == "/view":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(self.VIEW_PAGE)))
+                self.end_headers()
+                return self.wfile.write(self.VIEW_PAGE)
+            if self.path.split("?")[0] == "/view.mjpg":
+                return self._view_stream()
             if self.path == "/status":
                 return self._send(200, robot.status())
             if self.path == "/settings":
@@ -266,17 +315,19 @@ def main() -> int:
     mqtt.start()
 
     workers = []
+    speaker = Speaker(env.audio_out, ROOT / "tts_out", gain_db=env.audio_gain_db)   # one speaker: no overlapping sounds
+    say = lambda text: speaker.say(text, settings.get()["tts_voice"])  # noqa: E731
+    robot.speaker = speaker
     if not args.no_vision:
         robot.vision = VisionWorker(env, settings, robot.bus)
         workers.append(robot.vision)
     if not args.no_voice:
-        robot.voice = VoiceWorker(env, settings, robot.bus, robot, Speaker(env.audio_out, ROOT / "tts_out", gain_db=env.audio_gain_db))
+        robot.voice = VoiceWorker(env, settings, robot.bus, robot, speaker)
         workers.append(robot.voice)
     workers.append(CalendarWorker(robot, robot.bus))
     if not args.no_battery and env.ups_enabled:
-        speaker = Speaker(env.audio_out, ROOT / "tts_out", gain_db=env.audio_gain_db)
-        workers.append(BatteryWorker(settings, robot.bus,
-                                     say=lambda text: speaker.say(text, settings.get()["tts_voice"])))
+        workers.append(BatteryWorker(settings, robot.bus, say=say))
+    workers.append(AlertWorker(robot, settings, robot.bus, say))
     for w in workers:
         w.start()
 
