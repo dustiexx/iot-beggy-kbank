@@ -73,15 +73,14 @@ Pi ส่งข้อความ 6 แบบ:
 | `posture_alert_repeat_s` 🆕 | `300` | ถ้ายังนั่งไม่ดีอยู่ เตือนซ้ำทุกกี่วินาที |
 | `calendar_alert_enabled` 🆕 | `true` | เบกกี้พูดเตือนเมื่อนัดใกล้ถึง |
 | `calendar_alert_min` 🆕 | `30` | เตือนก่อนนัดกี่นาที |
-| `head_follow` 🆕 | `false` | หันหัวตามคนอัตโนมัติ (ซ้าย-ขวา) |
 | `voice_enabled` | `true` | เปิด/ปิดระบบเสียง |
-| `wakeword` | `"models/hey_beggy.joblib"` | คำปลุก "hey Beggy" (สำรอง: `"hey_jarvis"` คู่กับ threshold 0.4) ⚠️ มีผลหลังรีสตาร์ท service |
-| `wake_threshold` | `0.98` | ความไวของคำปลุก (0–1, ต่ำ = ไวขึ้นแต่ปลุกผิดบ่อยขึ้น) |
-| `tts_voice` | `"th-TH-PremwadeeNeural"` | เสียงพูด: หญิง / `"th-TH-NiwatNeural"` ชาย |
+| `tts_voice` | `"th-TH-PremwadeeNeural"` | เสียงพูดมี 2 แบบ: `"th-TH-PremwadeeNeural"` หญิง / `"th-TH-NiwatNeural"` ชาย (ถ้า edge-tts ล่มแล้วใช้เสียงสำรอง ค่านี้จะไม่มีผล) |
 | `battery_every_s` | `30` | อ่านแบตทุกกี่วินาที |
 | `battery_low_pct` | `20` | เตือนแบตต่ำครั้งแรกที่กี่ % |
 | `battery_very_low_pct` | `10` | เตือนแบตต่ำครั้งที่สองที่กี่ % |
 | `battery_shutdown_cell_v` 🆕 | `3.30` | ถ้าถอดสายชาร์จอยู่และเซลล์ที่อ่อนสุดต่ำกว่าค่านี้ 3 ครั้งติด เบกกี้พูดเตือนแล้วปิดเครื่องเอง (0 = ไม่ปิด) |
+
+`wakeword`, `wake_threshold` และ `head_follow` (ค่าเริ่มต้น `false`) ทีมตกลงไม่ให้ตั้งจาก dashboard ตั้งได้ที่ Pi เท่านั้น
 
 ค่าฮาร์ดแวร์ เช่น broker, กล้อง, servo, ลำโพง และ backend URL อยู่ในไฟล์ `raspi/.env` บน Pi ตั้งได้จากที่ Pi เท่านั้น เปลี่ยนจาก dashboard ไม่ได้
 
@@ -91,7 +90,7 @@ Pi ส่งข้อความ 6 แบบ:
 
 - [x] **AWS IoT Core (broker):** Pi ต่อ AWS ได้แล้ว (26 พ.ย.)
 - [ ] **ทีม backend: เพิ่ม `iot:RetainPublish` ใน policy ของ thing** ตอนนี้ AWS ตัดการเชื่อมต่อถ้า publish แบบ retain (รวม last will) Pi เลยปิด retain ไว้ก่อน (`MQTT_RETAIN=false`) ทำให้ `beggy/pi/status` ไม่ค้างค่าไว้ **ทีม ESP32 ก็จะโดนเหมือนกันถ้า publish `beggy/esp/env` แบบ retain**
-- [ ] **ทีม backend: History API** (ทำแล้ว รอ deploy ~29 พ.ย.) ให้เบกกี้ตอบคำถามย้อนหลังได้ เช่น "วันนี้นั่งค่อมนานแค่ไหน" หรือ "ฝุ่นสัปดาห์นี้เป็นยังไง" Pi ทำฝั่งตัวเองเสร็จแล้ว รอ backend ทำ 2 endpoint ตามสเปกด้านบนของไฟล์ `raspi/beggy/history.py` เสร็จแล้วส่ง URL + API key ให้ฝั่ง Pi ใส่ `.env`
+- [x] **History API ต่อแล้ว** (29 พ.ย.) backend ขึ้นบน AWS ALB แล้ว ตั้ง `BACKEND_URL` / `BACKEND_KEY` ใน `.env` เรียบร้อย ทดสอบ `/history/posture` กับ `/history/env` ได้ข้อมูลจริง และส่งคำขอแบบไม่มี key แล้วได้ 401 เหลือ: ลองถามเบกกี้ด้วยเสียงว่า "วันนี้นั่งค่อมนานแค่ไหน"
 - [x] **ESP32 ส่งข้อมูลขึ้น AWS แล้ว** (28 พ.ย.) ส่งทุก 5 วิ + ส่งทันทีเมื่อค่าเปลี่ยนมาก (dashboard realtime), จำ Wi-Fi ได้ 3 ตัว (branch `esp`) เหลือ: ค่า Voc ของ sensor ฝุ่นปรับลงเองจนอ่านได้ 0 บางครั้ง, อย่าส่องไฟใส่ sensor ฝุ่น
 - [ ] **ทีม ESP32 (เดิม):** (1) ยืนยันชื่อ topic และ field JSON ตอนนี้ Pi รออ่าน `beggy/esp/env` เป็น `{"temperature_c", "humidity_pct", "light_lux", "dust_pm25"}` ถ้าใช้ชื่ออื่นบอกฝั่ง Pi (2) publish ด้วย `retain=true` Pi จะได้ค่าล่าสุดทันทีหลังรีสตาร์ท
 - [ ] **ทีม backend + dashboard: realtime + history (ข้อ 13, 2 คะแนน)** ตอน 28 พ.ย. ใน GitHub ยังไม่มีโค้ด dashboard / WebSocket ต้องมี: ค่าขยับเองบนจอไม่ต้อง refresh + กราฟย้อนหลังจาก DB

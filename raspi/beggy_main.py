@@ -252,7 +252,32 @@ def make_api(robot: Robot, settings: Settings):
 
         VIEW_PAGE = b"<!doctype html><meta charset=utf-8><title>Beggy camera</title>\n<body style='margin:0;background:#111;display:grid;place-items:center;height:100vh;color:#888;font:14px sans-serif'>\n<img id=v style='max-width:100%;max-height:100vh'><div id=s style='position:fixed;top:6px;right:10px'></div>\n<script>\nconst v=document.getElementById('v'),st=document.getElementById('s');\nconst sleep=ms=>new Promise(r=>setTimeout(r,ms));\nfunction find(b,x,y,from){for(let i=from;i<b.length-1;i++)if(b[i]===x&&b[i+1]===y)return i;return -1}\nasync function run(){for(;;){try{\n  const ctl=new AbortController();const r=await fetch('/view.mjpg?'+Date.now(),{signal:ctl.signal});\n  const rd=r.body.getReader();let buf=new Uint8Array(0);st.textContent='';\n  for(;;){\n    const t=setTimeout(()=>ctl.abort(),4000);            // no data for 4 s (Beggy restarted): reconnect\n    const {value,done}=await rd.read();clearTimeout(t);if(done)break;\n    const n=new Uint8Array(buf.length+value.length);n.set(buf);n.set(value,buf.length);buf=n;\n    for(;;){const a=find(buf,0xff,0xd8,0);if(a<0)break;const e=find(buf,0xff,0xd9,a+2);if(e<0)break;\n      const url=URL.createObjectURL(new Blob([buf.slice(a,e+2)],{type:'image/jpeg'}));\n      const old=v.src;v.src=url;if(old.startsWith('blob:'))URL.revokeObjectURL(old);buf=buf.slice(e+2)}\n  }}catch(e){}st.textContent='reconnecting...';await sleep(1000)}}\nrun();\n</script>"
 
+        SENSORS_PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Beggy sensors</title>
+<style>body{margin:0;background:#111;color:#eee;font:16px system-ui,sans-serif;padding:20px}h1{font-size:18px;color:#aaa;margin:0 0 16px}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.c{background:#1e1e1e;border-radius:10px;padding:14px}
+.l{color:#999;font-size:13px}.v{font-size:34px;font-variant-numeric:tabular-nums;margin-top:4px}.u{font-size:15px;color:#888}
+#age{margin-top:16px;color:#888;font-size:14px}.stale{color:#e66!important}</style>
+<h1>Beggy: live sensors (updates every second)</h1><div class=g id=g></div><div id=age>loading...</div>
+<script>
+const F=[['esp','env','temperature_c','Temperature','\\u00b0C'],['esp','env','humidity_pct','Humidity','%'],['esp','env','light_lux','Light','lux'],
+['esp','env','dust_pm25','Dust PM2.5','\\u00b5g/m\\u00b3'],['battery','battery_status','percent','Battery','%'],['posture','posture_status','state','Posture','']];
+const g=document.getElementById('g'),age=document.getElementById('age');
+g.innerHTML=F.map((f,i)=>`<div class=c><div class=l>${f[3]}</div><div class=v><span id=v${i}>-</span> <span class=u>${f[4]}</span></div></div>`).join('');
+async function tick(){try{const d=await (await fetch('/status',{cache:'no-store'})).json(),L=d.latest||{};
+F.forEach((f,i)=>{const o=(L[f[0]]||{})[f[1]]||{};document.getElementById('v'+i).textContent=o[f[2]]??'-'});
+const e=(L.esp||{}).env,s=e?Math.round((Date.now()-e.unix_ms)/1000):null;
+age.textContent=s==null?'no ESP32 data yet':`ESP32 last reading ${s} s ago \\u00b7 MQTT ${d.mqtt_connected?'connected':'DISCONNECTED'}`;
+age.className=(s==null||s>20||!d.mqtt_connected)?'stale':''}catch(x){age.textContent='Beggy not reachable (restarting?)';age.className='stale'}}
+tick();setInterval(tick,1000);
+</script>""".encode()
+
         def do_GET(self):
+            if self.path == "/sensors":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(self.SENSORS_PAGE)))
+                self.end_headers()
+                return self.wfile.write(self.SENSORS_PAGE)
             if self.path == "/view":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")

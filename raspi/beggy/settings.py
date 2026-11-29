@@ -88,7 +88,7 @@ class Runtime:
     calendar_alert_enabled: bool = True  # Beggy says when an event is about to start
     calendar_alert_min: float = 30.0     # ...this many minutes before
     head_auto_home_s: float = 30.0       # unused since 2026-11-29 (the head stays facing the user after centering)
-    head_follow: bool = True             # pan the head to keep the user in the middle (tilt stays at the calibrated angle)
+    head_follow: bool = False            # off by default (user choice 2026-11-29); pan the head to keep the user in the middle (tilt stays at the calibrated angle)
     voice_enabled: bool = True
     wakeword: str = "models/hey_beggy.joblib"   # our "hey Beggy" model (v5); fallback: "hey_jarvis" with 0.4
     wake_threshold: float = 0.98                # hey_beggy: 0.98 (lower = more false wakes); restart to change wakeword
