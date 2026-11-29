@@ -1,0 +1,8 @@
+node_modules
+.env
+.git
+.md
+certs/*.key
+certs/*.crt
+certs/*.pem
+!certs/AmazonRootCA1.pem

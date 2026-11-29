@@ -1,0 +1,86 @@
+const mqtt = require("mqtt");
+const fs = require("fs");
+const { broadcast } = require("./sse");
+
+let client;
+
+function normalizePem(raw, name) {
+  const s = raw
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/\\r/g, "")
+    .replace(/\\n/g, "\n")
+    .replace(/\r/g, "");
+
+  const blocks = [...s.matchAll(/-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/g)];
+  if (blocks.length === 0) {
+    // safe to log: only the first characters, which should be the BEGIN header
+    throw new Error(`${name} contains no PEM block (length=${s.length}, starts with: ${JSON.stringify(s.slice(0, 30))})`);
+  }
+
+  return blocks
+    .map(([, label, body]) => {
+      const b64 = body.replace(/\s+/g, "");
+      return `-----BEGIN ${label}-----\n${b64.match(/.{1,64}/g).join("\n")}\n-----END ${label}-----\n`;
+    })
+    .join("");
+}
+
+function loadCredential(pemEnv, pathEnv) {
+  if (process.env[pemEnv]) {
+    return Buffer.from(normalizePem(process.env[pemEnv], pemEnv));
+  }
+  if (process.env[pathEnv]) {
+    return fs.readFileSync(process.env[pathEnv]);
+  }
+  throw new Error(`Set either ${pemEnv} or ${pathEnv}`);
+}
+
+function connectMQTT() {
+  const options = {
+    clientId: process.env.IOT_CLIENT_ID,
+    ca: loadCredential("IOT_CA_PEM", "IOT_CA_PATH"),
+    cert: loadCredential("IOT_CERT_PEM", "IOT_CERT_PATH"),
+    key: loadCredential("IOT_KEY_PEM", "IOT_KEY_PATH"),
+    clean: true,
+    reconnectPeriod: 5000,
+    connectTimeout: 30000
+  };
+
+  client = mqtt.connect(`mqtts://${process.env.IOT_ENDPOINT}:8883`, options);
+
+  client.on("connect", () => {
+    console.log("Connected to AWS IoT Core");
+    client.subscribe("beggy/#", { qos: 1 }, (error) => {
+      if (error) console.error("MQTT subscribe error:", error);
+      else console.log("Subscribed to beggy/#");
+    });
+  });
+
+  client.on("message", (topic, message) => {
+    let payload;
+    try {
+      payload = JSON.parse(message.toString());
+    } catch (error) {
+      console.error("Invalid MQTT JSON on", topic, ":", error.message);
+      return;
+    }
+
+    try {
+      broadcast("mqtt", { topic, payload, received_at: new Date().toISOString() });
+      processNotification(topic, payload);
+    } catch (error) {
+      console.error("Error handling MQTT message:", error);
+    }
+  });
+
+  client.on("reconnect", () => console.log("Reconnecting to AWS IoT Core"));
+  client.on("error", (error) => console.error("MQTT error:", error.message));
+  client.on("close", () => console.log("MQTT connection closed"));
+
+  return client;
+}
+
+module.exports = {
+  connectMQTT
+};

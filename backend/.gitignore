@@ -1,0 +1,11 @@
+node_modules/
+
+# dotenv environment variable files
+.env
+.env.*
+!.env.example
+
+# cert & keys 
+*.crt
+*.key
+*.pem
