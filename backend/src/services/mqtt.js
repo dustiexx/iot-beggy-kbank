@@ -81,6 +81,38 @@ function connectMQTT() {
   return client;
 }
 
+const SETTINGS_TOPIC = "beggy/pi/settings";
+
+function publishSettings(patch) {
+  return new Promise((resolve, reject) => {
+    if (!client || !client.connected) {
+      return reject(new Error("MQTT client is not connected"));
+    }
+
+    const payload = {
+      type: "settings_update",
+      unix_ms: Date.now(),
+      device: "beggy-pi",
+      settings: patch
+    };
+
+    client.publish(
+      SETTINGS_TOPIC,
+      JSON.stringify(payload),
+      { qos: 1, retain: false },
+      (error) => {
+        if (error) {
+          return reject(error);
+        }
+
+        console.log("Published settings update:", payload);
+        resolve(payload);
+      }
+    );
+  });
+}
+
 module.exports = {
-  connectMQTT
+  connectMQTT,
+  publishSettings
 };
