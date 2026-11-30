@@ -210,6 +210,20 @@ class Robot:
             return {"type": "voice_error", "error": str(e)[:300]}
 
 
+def settings_reply(settings: Settings, msg: dict) -> dict:
+    """Apply a beggy/pi/settings message and build the settings_result reply.
+    Accepts flat {"key": value} or the backend's envelope {"type", "unix_ms", "device", "settings": {...}}."""
+    log.info("settings request %s", json.dumps(msg, ensure_ascii=False)[:300])
+    inner = msg.get("settings")
+    changes = inner if isinstance(inner, dict) else msg
+    reply = {"type": "settings_applied", **settings.update(changes)}
+    if isinstance(inner, dict):
+        reply["request_unix_ms"] = msg.get("unix_ms")   # lets the backend match reply to request
+        if "device" in msg:
+            reply["device"] = msg["device"]
+    return reply
+
+
 def make_api(robot: Robot, settings: Settings):
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code, obj):
@@ -336,7 +350,7 @@ def main() -> int:
     # The reply goes to settings_result - never back to beggy/pi/settings, or we'd receive our
     # own reply as new settings and loop forever.
     mqtt.subscribe(mqtt.t_settings, lambda t, d: robot.bus(
-        "settings_result", {"type": "settings_applied", **settings.update(d)}))
+        "settings_result", settings_reply(settings, d)))
     mqtt.start()
 
     workers = []

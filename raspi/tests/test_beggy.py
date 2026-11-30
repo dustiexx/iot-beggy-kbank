@@ -673,10 +673,13 @@ def test_calendar_alert_once_per_event_and_again_if_moved():
     ev = {"id": "a", "title": "ประชุม", "start": "2026-11-29T14:20:00+07:00", "all_day": False}
     far = {"id": "b", "title": "ไกล", "start": "2026-11-29T16:00:00+07:00", "all_day": False}
     allday = {"id": "c", "title": "วันหยุด", "start": "2026-11-29", "all_day": True}
-    w, said, sent = _alert_worker(calendar={"events": [ev, far, allday]})
+    feed = {"type": "calendar_upcoming", "hours": 24, "events": [ev, far, allday], "unix_ms": 1}
+    w, said, sent = _alert_worker(calendar=feed)
     w.check_calendar(now)
     w.check_calendar(now)
     assert said == ["อีก 20 นาทีจะถึงนัด ประชุมแล้วค่ะ"] and sent[0][1]["type"] == "calendar_alert"
+    # the list is sent again after the alert, so the backend's "latest calendar" is the list
+    assert sent[-1] == ("calendar", {k: v for k, v in feed.items() if k != "unix_ms"})
     w.robot._get = lambda name, typ=None: {"events": [{**ev, "start": "2026-11-29T14:25:00+07:00"}]}
     w.check_calendar(now)                        # moved to a new time: announced again
     assert len(said) == 2
@@ -723,3 +726,14 @@ def test_battery_shutdown_needs_three_low_readings_unplugged():
     assert not w.check_critical(_reading(min_cell_v=3.25, plugged_in=True, current_ma=500), 3.30)
     assert not w.check_critical(low, 0)                       # disabled
     assert w.next_wait(_reading(min_cell_v=3.45), 30) == 5.0 and w.next_wait(_reading(min_cell_v=3.9), 30) == 30
+
+
+def test_settings_reply_unwraps_backend_envelope(tmp_path):
+    from beggy_main import settings_reply
+    s = Settings(tmp_path / "settings.json")
+    r = settings_reply(s, {"type": "settings", "unix_ms": 123, "device": "beggy-01",
+                           "settings": {"posture_bad_after_s": 7}})
+    assert r["applied"] == {"posture_bad_after_s": 7.0} and r["ignored"] == []
+    assert r["request_unix_ms"] == 123 and r["device"] == "beggy-01"
+    flat = settings_reply(s, {"posture_bad_after_s": 4})          # old flat form still works
+    assert flat["applied"] == {"posture_bad_after_s": 4.0}

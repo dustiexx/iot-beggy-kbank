@@ -107,6 +107,9 @@ class AlertWorker(threading.Thread):
             text = calendar_text(ev.get("title", ""), minutes)
             self.bus("calendar", {"type": "calendar_alert", "id": ev.get("id"), "title": ev.get("title"),
                                   "start": ev.get("start"), "minutes": minutes, "text": text})
+            # The backend keeps only the last message per topic, so the alert would hide the
+            # upcoming list on the dashboard until the next 5-min feed: send the list again.
+            self.bus("calendar", {k: v for k, v in feed.items() if k != "unix_ms"})
             self.speak(text)
 
     def run(self):
