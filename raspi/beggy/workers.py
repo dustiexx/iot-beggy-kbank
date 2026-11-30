@@ -682,6 +682,12 @@ class CalendarWorker(threading.Thread):
         super().__init__(name="calendar", daemon=True)
         self.robot, self.bus, self.every_s, self.hours = robot, bus, every_s, hours
         self.stop_evt = threading.Event()
+        self.wake = threading.Event()
+
+    def refresh(self):
+        """Send the list again now (an event was created / changed / deleted). The backend keeps only
+        the last beggy/pi/calendar message, so calendar_created alone would blank the dashboard list."""
+        self.wake.set()
 
     def tick(self):
         if hasattr(self.robot, "_refresh_cal_cache"):   # keep Gemini's 7-day calendar view warm too
@@ -695,5 +701,10 @@ class CalendarWorker(threading.Thread):
 
     def run(self):
         while not self.stop_evt.is_set():
+            self.wake.clear()
             self.tick()
-            self.stop_evt.wait(self.every_s)
+            self.wake.wait(self.every_s)
+
+    def stop(self):
+        self.stop_evt.set()
+        self.wake.set()

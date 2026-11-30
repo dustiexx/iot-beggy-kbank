@@ -23,10 +23,10 @@ Publisher = sends the message, subscriber = receives it ("AWS" = IoT Rule to Dyn
 | `beggy/pi/battery` | Pi | AWS | `battery_status` every 30 s, `battery_low` warnings at 20 % / 10 % |
 | `beggy/pi/voice` | Pi | AWS | `wake`, `transcript`, `voice_reply` (+ tools Gemini used), `ignored` (false wake, no reply), `voice_error` |
 | `beggy/pi/head` | Pi | AWS | `head_center` results, `head_pos` |
-| `beggy/pi/calendar` | Pi | AWS (backend / dashboard) | every 5 min `calendar_upcoming` (next 24 h of events) or `calendar_error` (`reason`: `not_connected` / `login_expired` / `api_error`); `calendar_created` / `calendar_updated` / `calendar_deleted` right away when Gemini adds / moves or renames / removes an event; `calendar_alert` when Beggy says an event starts soon |
+| `beggy/pi/calendar` | Pi | AWS (backend / dashboard) | every 5 min `calendar_upcoming` (next 24 h of events) or `calendar_error` (`reason`: `not_connected` / `login_expired` / `api_error`); `calendar_created` / `calendar_updated` / `calendar_deleted` right away when Gemini adds / moves or renames / removes an event; `calendar_alert` when Beggy says an event starts soon. `calendar_upcoming` is sent again right after every created / updated / deleted / alert, because the backend keeps only the last message per topic |
 | `beggy/pi/status` | Pi | AWS (dashboard) | online/offline (retained if `MQTT_RETAIN`, last will) + heartbeat |
-| `beggy/pi/settings` | AWS (backend / dashboard) | Pi | runtime settings from the dashboard |
-| `beggy/pi/settings_result` | Pi | AWS (backend / dashboard) | which settings were applied / ignored |
+| `beggy/pi/settings` | AWS (backend / dashboard) | Pi | runtime settings from the dashboard: flat `{"key": value}` or the backend's `{"type": "settings_update", "unix_ms", "device", "settings": {...}}` |
+| `beggy/pi/settings_result` | Pi | AWS (backend / dashboard) | `settings_applied`: `applied` / `ignored`, plus `request_unix_ms` (= the request's `unix_ms`) and `device` so the backend can match the reply |
 
 ```bash
 cp .env.example .env          # Gemini key, broker, camera, drivers
@@ -197,7 +197,7 @@ Stop the service before running the single-part test scripts (they need the came
 
 ## Battery warnings
 
-iPhone-style: one spoken warning + `battery_low` on `beggy/pi/battery` at 20 %, one more at 10 %, re-armed when the charger is plugged in. No automatic shutdown. Because the HAT's percentage can be off for the first charge cycles, a weakest cell at or below 3.45 V also counts as 10 %. Levels: settings `battery_low_pct`, `battery_very_low_pct`.
+iPhone-style: one spoken warning + `battery_low` on `beggy/pi/battery` at 20 %, one more at 10 %, re-armed when the charger is plugged in. While unplugged, `percent` = the lower of the HAT gauge and the weakest cell's curve (a weak cell empties the pack first). If the weakest cell is at or below `battery_shutdown_cell_v` (3.30 V) for 3 readings, Beggy says so, sends `battery_critical` and shuts the Pi down cleanly (0 = never). Because the HAT's percentage can be off for the first charge cycles, a weakest cell at or below 3.45 V also counts as 10 %. Levels: settings `battery_low_pct`, `battery_very_low_pct`.
 
 ## Posture evaluation (fps + accuracy)
 

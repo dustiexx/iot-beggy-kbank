@@ -1,4 +1,4 @@
-# Beggy: TODO (อัปเดต 28 พ.ย. 2026)
+# Beggy: TODO (อัปเดต 30 พ.ย. 2026)
 
 **Deadline:** สไลด์ + วิดีโอ ส่ง myCourseVille **2 ธ.ค. 2026, 9:00 น.**
 โค้ด Pi อยู่ที่ branch [`raspi`](https://github.com/dustiexx/iot-beggy-kbank/tree/raspi) วิธีใช้ทั้งหมดอยู่ใน `raspi/README.md`
@@ -19,7 +19,8 @@
 - **systemd:** เปิดเองตอนบูต, restart เองถ้าล่ม
 - **Evaluation script:** วัด fps + accuracy + confusion matrix + ภาพกรณีถูก/ผิด
 - **Google Calendar:** ตั้ง OAuth + login แล้ว (23 พ.ย.) ทดสอบอ่าน/สร้าง/ลบนัดบนปฏิทินจริงผ่าน
-- **Tests:** 95 ข้อผ่าน
+- **Tests:** 116 ข้อผ่าน
+- **Dashboard ↔ Pi ครบวงจร (30 พ.ย.):** Settings ส่งจาก dashboard → backend → Pi แล้วได้ผลกลับ (`settings_result` มี `request_unix_ms`), Upcoming events อัปเดตทันทีหลังสร้าง/แก้/ลบนัด
 
 ## 📡 MQTT topics (สัญญากลางของทั้งทีม)
 
@@ -62,7 +63,7 @@ Pi ส่งข้อความ 6 แบบ:
 
 ## ⚙️ Settings บน Pi (สำหรับหน้า Setting ของ dashboard)
 
-ส่ง JSON เฉพาะค่าที่จะเปลี่ยนไปที่ `beggy/pi/settings` เช่น `{"posture_bad_after_s": 5, "tts_voice": "th-TH-NiwatNeural"}` แล้ว Pi จะตอบกลับที่ `beggy/pi/settings_result` ว่าค่าไหนใช้แล้ว (`applied`) และค่าไหนถูกปฏิเสธ (`ignored`) ค่าที่ตั้งจะถูกจำไว้ แม้รีสตาร์ทก็ไม่หาย
+ส่ง JSON เฉพาะค่าที่จะเปลี่ยนไปที่ `beggy/pi/settings` แบบ `{"type": "settings_update", "unix_ms": ..., "device": "beggy-pi", "settings": {"posture_bad_after_s": 5}}` (หรือแบบไม่ห่อ `{"posture_bad_after_s": 5}` ก็ได้) แล้ว Pi จะตอบกลับที่ `beggy/pi/settings_result` ว่าค่าไหนใช้แล้ว (`applied`) ค่าไหนถูกปฏิเสธ (`ignored`) พร้อม `request_unix_ms` ไว้จับคู่กับคำขอ ค่าที่ตั้งจะถูกจำไว้ แม้รีสตาร์ทก็ไม่หาย
 
 | setting | ค่าเริ่มต้น | ทำอะไร |
 |---|---|---|
@@ -114,7 +115,7 @@ Pi ส่งข้อความ 6 แบบ:
 ## 🔁 ต้องทำซ้ำเป็นระยะ
 
 - [ ] **Login Google Calendar ใหม่ทุก 7 วัน** (แอปอยู่โหมด Testing, Google ตัด login อัตโนมัติ)
-  - login ล่าสุด **23 พ.ย.** → หมดอายุประมาณ **30 พ.ย.**
+  - login ล่าสุด **30 พ.ย.** → หมดอายุประมาณ **7 ธ.ค.** (หลังวันส่งงาน)
   - **ต้อง login ใหม่ก่อนอัดวิดีโอ/พรีเซนต์**
   - วิธี: บนจอ Pi รัน `cd ~/iot-beggy-kbank/raspi && .venv/bin/python -m beggy.gcal login` แล้วกด Allow ใน browser
   - ถ้าลืม: เบกกี้จะบอกว่า login หมดอายุ และ dashboard จะได้ `calendar_error` ที่ `reason = login_expired` ส่วนอื่นของหุ่นยังทำงานปกติ

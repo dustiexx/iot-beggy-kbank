@@ -737,3 +737,19 @@ def test_settings_reply_unwraps_backend_envelope(tmp_path):
     assert r["request_unix_ms"] == 123 and r["device"] == "beggy-01"
     flat = settings_reply(s, {"posture_bad_after_s": 4})          # old flat form still works
     assert flat["applied"] == {"posture_bad_after_s": 4.0}
+
+
+def test_calendar_list_sent_right_after_a_change():
+    import time
+    from beggy.workers import CalendarWorker
+    sent = []
+    robot = type("R", (), {"calendar": lambda self, op, args: {"events": []}})()
+    w = CalendarWorker(robot, lambda n, p: sent.append(p["type"]), every_s=300)
+    w.start()
+    time.sleep(0.2)
+    w.refresh()                                  # e.g. Beggy just created an event
+    time.sleep(0.2)
+    assert sent == ["calendar_upcoming", "calendar_upcoming"]   # not 5 min later
+    w.stop()
+    w.join(1)
+    assert not w.is_alive()

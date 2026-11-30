@@ -50,6 +50,7 @@ class Robot:
         self.lock = threading.Lock()
         self.vision: VisionWorker | None = None
         self.voice: VoiceWorker | None = None
+        self.calendar_worker: CalendarWorker | None = None
         self.started = time.time()
         self.last_center: dict | None = None   # result of the last center_head (the voice reply must match it)
         self.last_calibration: dict | None = None
@@ -69,6 +70,11 @@ class Robot:
             if typ:
                 return d.get(typ)
             return max(d.values(), key=lambda p: p.get("unix_ms", 0)) if d else None
+
+    def _calendar_changed(self):
+        w = getattr(self, "calendar_worker", None)
+        if w:
+            w.refresh()
 
     # --- tool / command actions ---
     def center_head(self):
@@ -134,14 +140,17 @@ class Robot:
             if op == "create":
                 ev = self._cal.create_event(args["title"], args["start"], args["end"])
                 self.bus("calendar", {"type": "calendar_created", **ev})
+                self._calendar_changed()
                 return {"created": ev}
             if op == "update":
                 ev = self._cal.update_event(args["event_id"], args.get("title"), args.get("start"), args.get("end"))
                 self.bus("calendar", {"type": "calendar_updated", **ev})
+                self._calendar_changed()
                 return {"updated": ev}
             if op == "delete":
                 ev = self._cal.delete_event(args["event_id"])
                 self.bus("calendar", {"type": "calendar_deleted", **ev})
+                self._calendar_changed()
                 return {"deleted": ev}
             return {"error": f"unknown calendar op {op}", "reason": "api_error"}
         except NotConnected as e:
@@ -363,7 +372,8 @@ def main() -> int:
     if not args.no_voice:
         robot.voice = VoiceWorker(env, settings, robot.bus, robot, speaker)
         workers.append(robot.voice)
-    workers.append(CalendarWorker(robot, robot.bus))
+    robot.calendar_worker = CalendarWorker(robot, robot.bus)
+    workers.append(robot.calendar_worker)
     if not args.no_battery and env.ups_enabled:
         workers.append(BatteryWorker(settings, robot.bus, say=say))
     workers.append(AlertWorker(robot, settings, robot.bus, say))
@@ -393,7 +403,7 @@ def main() -> int:
     # to the journal and exit after 10 s instead of making systemd wait 90 s and SIGKILL us.
     faulthandler.dump_traceback_later(10, exit=True)
     for w in workers:
-        w.stop_evt.set()
+        w.stop() if hasattr(w, "stop") else w.stop_evt.set()
     api.shutdown()
     mqtt.stop()
     return 0
