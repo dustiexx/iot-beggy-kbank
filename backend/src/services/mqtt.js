@@ -4,6 +4,11 @@ const { broadcast } = require("./sse");
 
 let client;
 
+
+const SETTINGS_RESULT_TOPIC = "beggy/pi/settings_result";
+const pendingSettings = new Map();
+const SETTINGS_REPLY_TIMEOUT_MS = 60000;
+
 function normalizePem(raw, name) {
   const s = raw
     .trim()
@@ -58,22 +63,70 @@ function connectMQTT() {
   });
 
   client.on("message", (topic, message) => {
-    let payload;
-    try {
-      payload = JSON.parse(message.toString());
-    } catch (error) {
-      console.error("Invalid MQTT JSON on", topic, ":", error.message);
-      return;
+  let payload;
+
+  try {
+    payload = JSON.parse(message.toString());
+  } catch (error) {
+    console.error("Invalid MQTT JSON on", topic, ":", error.message);
+    return;
+  }
+
+  try {
+    const messageData = {
+      topic,
+      payload,
+      received_at: new Date().toISOString()
+    };
+
+    broadcast("mqtt", messageData);
+
+    if (topic === SETTINGS_RESULT_TOPIC) {
+      const rawRequestId = payload.request_unix_ms;
+
+      const requestUnixMs =
+        rawRequestId === undefined || rawRequestId === null
+          ? NaN
+          : Number(rawRequestId);
+
+      const validRequestId = Number.isSafeInteger(requestUnixMs);
+      const requestKey = validRequestId
+        ? String(requestUnixMs)
+        : null;
+
+      const pending = requestKey
+        ? pendingSettings.get(requestKey)
+        : null;
+
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingSettings.delete(requestKey);
+      }
+
+      broadcast("settings_result", {
+        ...payload,
+        correlation_matched: Boolean(pending)
+      });
+
+      if (!pending) {
+        console.warn(
+          "Unmatched settings result:",
+          payload.request_unix_ms
+        );
+      } else {
+        console.log(
+          "Matched settings response:",
+          requestUnixMs
+        );
+      }
     }
 
-    try {
-      broadcast("mqtt", { topic, payload, received_at: new Date().toISOString() });
-      processNotification(topic, payload);
-    } catch (error) {
-      console.error("Error handling MQTT message:", error);
-    }
-  });
+    // processNotification(topic, payload);
 
+  } catch (error) {
+    console.error("Error handling MQTT message:", error);
+  }
+});
   client.on("reconnect", () => console.log("Reconnecting to AWS IoT Core"));
   client.on("error", (error) => console.error("MQTT error:", error.message));
   client.on("close", () => console.log("MQTT connection closed"));
@@ -89,12 +142,31 @@ function publishSettings(patch) {
       return reject(new Error("MQTT client is not connected"));
     }
 
+    const unixMs = Date.now();
+    const requestKey = String(unixMs);
+
     const payload = {
       type: "settings_update",
-      unix_ms: Date.now(),
+      unix_ms: unixMs,
       device: "beggy-pi",
       settings: patch
     };
+
+    const timer = setTimeout(() => {
+      pendingSettings.delete(requestKey);
+
+      console.warn(
+        "Settings reply timeout:",
+        unixMs
+      );
+    }, SETTINGS_REPLY_TIMEOUT_MS);
+
+    timer.unref?.();
+
+    pendingSettings.set(requestKey, {
+      timer,
+      payload
+    });
 
     client.publish(
       SETTINGS_TOPIC,
@@ -102,6 +174,8 @@ function publishSettings(patch) {
       { qos: 1, retain: false },
       (error) => {
         if (error) {
+          clearTimeout(timer);
+          pendingSettings.delete(requestKey);
           return reject(error);
         }
 
