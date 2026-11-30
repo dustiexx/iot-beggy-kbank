@@ -1,5 +1,6 @@
 const mqtt = require("mqtt");
 const fs = require("fs");
+const crypto = require("crypto");
 const { broadcast } = require("./sse");
 
 let client;
@@ -41,9 +42,18 @@ function loadCredential(pemEnv, pathEnv) {
   throw new Error(`Set either ${pemEnv} or ${pathEnv}`);
 }
 
+// AWS IoT disconnects an existing connection when another client connects
+// with the same client ID. During an ECS rolling deploy the old and new tasks
+// run side by side, so each process gets its own suffix. The suffix is fixed
+// for the life of the process, so reconnects reuse the same ID.
+function buildClientId() {
+  const base = process.env.IOT_CLIENT_ID || "beggy-backend";
+  return `${base}-${crypto.randomBytes(4).toString("hex")}`;
+}
+
 function connectMQTT() {
   const options = {
-    clientId: process.env.IOT_CLIENT_ID,
+    clientId: buildClientId(),
     ca: loadCredential("IOT_CA_PEM", "IOT_CA_PATH"),
     cert: loadCredential("IOT_CERT_PEM", "IOT_CERT_PATH"),
     key: loadCredential("IOT_KEY_PEM", "IOT_KEY_PATH"),
