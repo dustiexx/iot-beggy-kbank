@@ -54,15 +54,39 @@ function connectMQTT() {
 
   client = mqtt.connect(`mqtts://${process.env.IOT_ENDPOINT}:8883`, options);
 
-  client.on("connect", () => {
-    console.log("Connected to AWS IoT Core");
-    client.subscribe("beggy/#", { qos: 1 }, (error) => {
-      if (error) console.error("MQTT subscribe error:", error);
-      else console.log("Subscribed to beggy/#");
+  client.on("connect", (connack) => {
+    console.log(
+      "Connected to AWS IoT Core as",
+      options.clientId,
+      "sessionPresent:",
+      Boolean(connack && connack.sessionPresent)
+    );
+    client.subscribe("beggy/#", { qos: 1 }, (error, granted) => {
+      if (error) return console.error("MQTT subscribe error:", error);
+
+      // AWS IoT does not return an error when the policy denies a subscribe;
+      // it sets qos 128 in the SUBACK instead.
+      console.log("Subscribe granted:", JSON.stringify(granted));
+      const rejected = (granted || []).filter((g) => g.qos === 128);
+      if (rejected.length > 0) {
+        console.error(
+          "MQTT subscribe REJECTED by AWS IoT policy (check iot:Subscribe / iot:Receive):",
+          rejected.map((g) => g.topic).join(", ")
+        );
+      } else {
+        console.log("Subscribed to beggy/#");
+      }
     });
   });
 
+  let messageCount = 0;
+
   client.on("message", (topic, message) => {
+  messageCount += 1;
+  if (process.env.MQTT_DEBUG === "1" || messageCount <= 5) {
+    console.log("MQTT in:", topic);
+  }
+
   let payload;
 
   try {
@@ -130,6 +154,10 @@ function connectMQTT() {
   client.on("reconnect", () => console.log("Reconnecting to AWS IoT Core"));
   client.on("error", (error) => console.error("MQTT error:", error.message));
   client.on("close", () => console.log("MQTT connection closed"));
+  client.on("offline", () => console.log("MQTT client offline"));
+  client.on("disconnect", (packet) =>
+    console.log("MQTT disconnect from broker:", packet && packet.reasonCode)
+  );
 
   return client;
 }
