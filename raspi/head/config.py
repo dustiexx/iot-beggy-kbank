@@ -14,7 +14,9 @@ class HeadConfig:
     min_pulse_ms: float = 0.5        # check your servo's datasheet (SG90/MG90S: ~0.5-2.4 ms)
     max_pulse_ms: float = 2.4
     slew_deg_s: float = 30.0         # hwpwm: TOP servo speed; moves ease in/out, updated every 20 ms frame (avg ~19 deg/s)
-    release_after_s: float = 0.5     # hwpwm: stop the pulses this long after a move (holding made the SG90 jitter); 0 = hold
+    release_after_s: float = 0.0     # hwpwm: stop the pulses this long after a move; 0 = hold. 2026-12-01: hold - the
+                                     # assembled head is heavy and limp servos let it sag/turn off home (was 0.5 s:
+                                     # holding had made the bare SG90 jitter)
     pan_backlash_deg: float = 6.0    # pan gear/horn play: the same angle pointed ~5 deg apart depending on the direction it
                                      # came from, so pan always finishes moving UP: going down, it overshoots by this and
                                      # comes back (CNC-style anti-backlash). 0 = off

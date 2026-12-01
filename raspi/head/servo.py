@@ -85,6 +85,7 @@ class HwPwmHead(Head):
         self._on: set[int] = set()             # pins currently pulsing
         self._lock = threading.RLock()
         self._release_timer: threading.Timer | None = None
+        self._reassert = False                 # home(): send the pulse even if the saved angle already matches
         self.chip = self._find_chip(Path(sysfs))
         self.pins = {"pan": cfg.pan_pin, "tilt": cfg.tilt_pin}
         for pin in self.pins.values():
@@ -97,6 +98,7 @@ class HwPwmHead(Head):
         else:                                   # last angles from the previous run: first move slews too
             for axis, angle in self._load_angles().items():
                 self._last[self.pins[axis]] = angle
+                setattr(self, axis, angle)      # where it really is, so "go home" isn't skipped as "already there"
 
     @staticmethod
     def _find_chip(root: Path) -> Path:
@@ -144,6 +146,8 @@ class HwPwmHead(Head):
             self._set(pin, target)
             return
         if abs(target - cur) < 1e-6:            # already there: no pulses (re-enabling makes a resting servo twitch)
+            if self._reassert and pin not in self._on:
+                self._set(pin, target)          # ...unless asked: a limp head may have been pushed off (hand, cable)
             return
         # One update per PWM frame (20 ms = when the servo reads a new pulse), position from an eased curve:
         # slow start, top speed slew_deg_s in the middle, slow stop. Fixed-size steps with eased gaps made the
@@ -230,6 +234,15 @@ class HwPwmHead(Head):
         rate = c.pan_deg_s_pos if delta > 0 else c.pan_deg_s_neg
         self.spin(1 if delta > 0 else -1, abs(delta) / rate)
         self._save_pan_estimate(target)
+
+    def home(self):
+        """Always drive the servos to home: after release they are limp, and a head pushed by a hand or the
+        camera cable still has the old saved angle, so "already there" skipped the move (2026-12-01)."""
+        self._reassert = True
+        try:
+            return super().home()
+        finally:
+            self._reassert = False
 
     def move_to(self, pan: float, tilt: float) -> tuple[float, float]:
         if not self.cfg.pan_continuous:

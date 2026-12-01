@@ -180,16 +180,18 @@ def make_tools(robot):
         return robot.calendar("create", {"title": title, "start": clean_iso(start_iso), "end": clean_iso(end_iso)})
 
     def get_posture_history(period: str) -> dict:
-        """How the user sat over a past period: seconds of good / bad posture, seconds away,
-        number of bad-posture alerts and which issues. period: today, yesterday, last_24_hours,
-        this_week or last_7_days."""
+        """How the user sat over a past period: minutes of good / bad posture, bad_percent (share of the
+        seated time that was bad), number of alerts and minutes per issue (issues overlap: one bad moment
+        can be slouch AND too_close). period: today, yesterday, since_yesterday (yesterday 00:00 until now:
+        use it for "from yesterday to today"), last_24_hours, this_week or last_7_days.
+        Answer with bad_percent and the biggest issues; say "mostly good" only if bad_percent is low."""
         progress("history")
         return robot.history("posture", {"period": period})
 
     def get_environment_history(metric: str, period: str) -> dict:
         """Past desk environment from the database: average, max (and when), min (and when).
         metric: temperature_c, humidity_pct, light_lux or dust_pm25.
-        period: today, yesterday, last_24_hours, this_week or last_7_days."""
+        period: today, yesterday, since_yesterday, last_24_hours, this_week or last_7_days."""
         progress("history")
         return robot.history("env", {"metric": metric, "period": period})
 

@@ -21,7 +21,7 @@ import os
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("Asia/Bangkok")
-PERIODS = ("today", "yesterday", "last_24_hours", "this_week", "last_7_days")
+PERIODS = ("today", "yesterday", "since_yesterday", "last_24_hours", "this_week", "last_7_days")
 METRICS = ("temperature_c", "humidity_pct", "light_lux", "dust_pm25")
 
 
@@ -32,6 +32,8 @@ def period_range(period: str, now: dt.datetime | None = None) -> tuple[dt.dateti
         return midnight, now
     if period == "yesterday":
         return midnight - dt.timedelta(days=1), midnight
+    if period == "since_yesterday":               # "from yesterday until now"
+        return midnight - dt.timedelta(days=1), now
     if period == "last_24_hours":
         return now - dt.timedelta(hours=24), now
     if period == "this_week":                      # since Monday 00:00
@@ -85,7 +87,13 @@ class History:
         res = self._get("/history/posture", {"from": start.isoformat(), "to": end.isoformat()})
         if "error" in res:
             return res
+        # the backend also returns every posture_status message ("changes": ~4000 per day, ~350 KB): far too
+        # much for Gemini (slow, and it answered from a skim). The totals are all it needs.
+        res.pop("changes", None)
         seated = res.get("good_s", 0) + res.get("bad_s", 0)
+        res["good_minutes"] = round(res.get("good_s", 0) / 60)
+        res["bad_minutes"] = round(res.get("bad_s", 0) / 60)
+        res["issues_minutes"] = {k: round(v / 60, 1) for k, v in (res.get("issues_s") or {}).items()}
         res["bad_percent"] = round(100 * res.get("bad_s", 0) / seated) if seated else None
         res["period"] = period
         return res

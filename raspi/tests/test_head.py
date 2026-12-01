@@ -253,3 +253,14 @@ def test_hwpwm_pan_always_finishes_moving_up(hwpwm, monkeypatch):
     sent.clear()
     head.move_one("pan", 95)                      # up: straight there, no overshoot
     assert min(sent) > 90 and sent[-1] == pytest.approx(95)
+
+
+def test_hwpwm_home_resends_pulse_after_release(hwpwm):
+    # the head is limp after release: if someone pushed it, "already at home" must not skip the move
+    head, chip, _ = hwpwm(pan_continuous=False)
+    head.home()
+    head.release()
+    head.move_to(head.cfg.home_pan, head.cfg.home_tilt)   # a normal move to the same angle: no pulse
+    assert read(chip, 0, "enable") == 0 and read(chip, 1, "enable") == 0
+    head.home()
+    assert read(chip, 0, "enable") == 1 and read(chip, 1, "enable") == 1

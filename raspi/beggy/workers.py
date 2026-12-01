@@ -63,10 +63,14 @@ class VisionWorker(threading.Thread):
         except FileNotFoundError:
             baseline = None
             log.warning("no calibration.json - posture disabled (say \"calibrate\" or run posture_main.py calibrate)")
-        if baseline and baseline.pan is not None:
-            hcfg.home_pan, hcfg.home_tilt = baseline.pan, baseline.tilt   # home = where posture was calibrated
+        # home is always HeadConfig.home_pan/home_tilt (fixed). It used to move to wherever calibration's
+        # centering stopped, so "go home" pointed somewhere new after every calibrate (2026-12-01).
+        if baseline and baseline.pan is not None and (baseline.pan, baseline.tilt) != (hcfg.home_pan, hcfg.home_tilt):
+            log.warning("calibration.json was made at pan %.1f tilt %.1f, home is %.1f/%.1f - recalibrate",
+                        baseline.pan, baseline.tilt, hcfg.home_pan, hcfg.home_tilt)
         # servos last: if the camera fails, the head is never powered up (hwpwm keeps pulsing after a crash)
         head = make_head(hcfg)
+        head.home()   # always start at the fixed home (the saved angles may be from an old moved home)
 
         def new_classifier():
             rt = self.settings.get()
@@ -126,21 +130,18 @@ class VisionWorker(threading.Thread):
 
         def go_home():
             nonlocal home_at, clf
-            if (head.pan, head.tilt) != (hcfg.home_pan, hcfg.home_tilt):   # already there: don't pulse the servos
-                head.home()
+            head.home()   # always: a limp head may have been pushed off home (the driver re-sends the pulse)
             home_at = None
             time.sleep(hcfg.settle_s)
             clf = new_classifier()   # fresh smoothing, the view just changed
             self.bus("head", {"type": "head_pos", "pan": head.pan, "tilt": head.tilt, "home": True})
 
         def calibrate():
-            """Center on the user (pan + tilt), record the sitting-straight baseline there and make that
-            head position the new home. The user is told to sit straight before this starts."""
+            """Go to the fixed home and record the sitting-straight baseline there (the head no longer
+            centers first: home must stay the same point). The user is told to sit straight before this starts."""
             nonlocal baseline, clf, home_at
             self.bus("posture", {"type": "posture_state", "state": "paused", "reason": "calibrating"})
-            centered = center_on_person(person, head, hcfg)
-            if centered.status == "no_person":
-                return {"status": "error", "error": "no one in front of the camera"}
+            head.home()
             time.sleep(2.0)   # let the user hear "sit up straight" and settle after the head moved
             samples, end = [], time.monotonic() + pcfg.calibration_seconds
             while time.monotonic() < end:
@@ -159,7 +160,6 @@ class VisionWorker(threading.Thread):
             new.pan, new.tilt = round(head.pan, 1), round(head.tilt, 1)
             new.save(pcfg.calibration_path)
             baseline = new
-            hcfg.home_pan, hcfg.home_tilt = new.pan, new.tilt
             home_at = None
             clf = new_classifier()
             res = {"status": "calibrated", "frames": len(samples), "pan": new.pan, "tilt": new.tilt}
