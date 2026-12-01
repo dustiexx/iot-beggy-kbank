@@ -1,0 +1,17 @@
+.venv/
+models/*
+!models/hey_beggy.joblib
+calibration.json
+__pycache__/
+.pytest_cache/
+.env
+clips/
+settings.json
+tts_out/
+certs/
+eval_out/
+secrets/
+wakeword_data/
+head_state.json
+head_calibration.json
+voice_debug/
