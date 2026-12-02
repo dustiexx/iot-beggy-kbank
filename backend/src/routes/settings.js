@@ -22,7 +22,13 @@ const defaults = {
   tts_voice: "th-TH-PremwadeeNeural",
   battery_every_s: 30,
   battery_low_pct: 20,
-  battery_very_low_pct: 10
+  battery_very_low_pct: 10,
+
+  posture_alert_enabled: true,
+  posture_alert_repeat_s: 300,
+  calendar_alert_enabled: true,
+  calendar_alert_min: 30,
+  battery_shutdown_cell_v: 3.3
 };
 
 const settingsSchema = z.object({
@@ -39,7 +45,13 @@ const settingsSchema = z.object({
   ]).optional(),
   battery_every_s: z.number().int().min(5).max(3600).optional(),
   battery_low_pct: z.number().int().min(1).max(100).optional(),
-  battery_very_low_pct: z.number().int().min(1).max(100).optional()
+  battery_very_low_pct: z.number().int().min(1).max(100).optional(),
+
+  posture_alert_enabled: z.boolean().optional(),
+  posture_alert_repeat_s: z.number().min(1).max(86400).optional(),
+  calendar_alert_enabled: z.boolean().optional(),
+  calendar_alert_min: z.number().min(0).max(1440).optional(),
+  battery_shutdown_cell_v: z.number().min(0).max(5).optional()
 }).strict();
 
 router.get("/", async (req, res, next) => {
@@ -88,10 +100,11 @@ router.patch("/", async (req, res, next) => {
 
     await saveSettings("beggy-pi", updated);
 
-    await publishSettings(patch);
+    const published = await publishSettings(patch);
 
     res.status(202).json({
       message: "Settings saved and published",
+      request_unix_ms: published.unix_ms,
       settings: updated,
       published: patch
     });

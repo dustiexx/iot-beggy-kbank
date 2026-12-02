@@ -14,7 +14,9 @@ app.use(helmet());
 
 app.use(cors({
   origin: process.env.DASHBOARD_ORIGIN,
-  credentials: true
+  credentials: true,
+  methods: ["GET", "POST", "PATCH", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "X-Api-Key"]
 }));
 
 app.use(express.json({ limit: "100kb" }));
